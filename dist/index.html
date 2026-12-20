@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1efe8">
+  <link rel="icon" href="data:,">
+  <title>Superstrudel</title>
+  <script type="module" crossorigin src="/assets/index-I5zOPY89.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index--MEchJN3.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity"><span class="mark" aria-hidden="true">✳</span><strong>Superstrudel</strong><span id="filename">Untitled composition</span></div>
+    <div class="transport" aria-label="Playback controls">
+      <button id="play" class="primary">▶ Play</button>
+      <button id="stop" title="Stop playback (Ctrl or Cmd + .)" disabled>■ Stop</button>
+      <label class="tempo"><input type="number" id="bpm" min="30" max="300" value="108" aria-label="Beats per minute"> BPM</label>
+      <label class="volume"><span>Vol</span> <input type="range" id="volume" min="0" max="100" value="80" aria-label="Master volume"></label>
+    </div>
+    <nav aria-label="Composition files"><button id="new">New</button><button id="open">Open</button><button id="save">Save</button><button id="save-as">Save as</button></nav>
+    <div class="workspace-tools" aria-label="Workspace controls">
+      <select id="theme" aria-label="Color scheme" title="Color scheme">
+        <option value="studio">Studio</option><option value="gruvbox">Gruvbox</option>
+        <option value="cyberpunk">Cyberpunk</option><option value="catppuccin">Catppuccin</option>
+      </select>
+      <button id="dark-mode" aria-pressed="false" title="Toggle light or dark mode">Dark mode</button>
+      <button id="help" title="Open keybindings (?)" aria-haspopup="dialog" aria-controls="help-dialog">Keybindings <kbd>?</kbd></button>
+      <button id="zen" aria-pressed="false" title="Toggle Zen mode (z on canvas)">Zen</button>
+    </div>
+  </header>
+  <aside class="parts panel" aria-label="Parts">
+    <div class="panel-title"><h1>Parts</h1><button id="add" title="Add a part (a a)">＋ Add</button></div>
+    <div id="part-list"></div>
+    <div class="panel-footer"><button id="setup">Setup</button><button id="sounds" aria-haspopup="dialog">Sounds</button><button id="preview">Source</button></div>
+  </aside>
+  <section id="editor-panel" class="editor-panel panel" aria-label="Code editor" hidden>
+    <div class="panel-title"><h2 id="editor-title">Part</h2><button id="close-editor" aria-label="Close editor">×</button></div>
+    <div class="part-fields" id="part-fields">
+      <label class="name-field">Name <input id="part-name" maxlength="80" autocomplete="off"></label>
+    </div>
+    <div id="code-editor"></div>
+    <div class="panel-footer"><span id="editor-hint">Vim · i to insert</span><div><button id="remove-part">Delete part</button><button id="done">Done</button></div></div>
+  </section>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <footer class="dock panel">
+    <div class="visual"><button id="visuals" aria-pressed="true" title="Show or hide event visualization">Events</button><canvas id="events" aria-label="Recent Strudel events"></canvas><span id="cycle">Stopped</span></div>
+    <div class="scene-tools"><button id="view">2D</button></div>
+  </footer>
+  <dialog id="file-dialog"><form method="dialog"><div class="panel-title"><h2 id="file-title">Open</h2><button value="cancel" aria-label="Close dialog">×</button></div><div id="file-list"></div><label id="file-name-label">Name <input id="file-name" autocomplete="off" maxlength="80"></label><p id="file-error" role="status"></p><div class="panel-footer"><button value="cancel">Cancel</button><button id="file-submit" value="confirm" class="primary">Confirm</button></div></form></dialog>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <form method="dialog">
+      <div class="panel-title"><h2 id="help-title">Keybindings</h2><button aria-label="Close keybindings" autofocus>×</button></div>
+      <div class="key-guide">
+        <section><h3>Workspace</h3><dl>
+          <dt><kbd>h j k l</kbd></dt><dd>Move the cursor. Prefix with a count, as in <kbd>3 l</kbd>.</dd>
+          <dt><kbd>b</kbd> <kbd>o</kbd></dt><dd>Move through depth.</dd>
+          <dt><kbd>x</kbd></dt><dd>Find a card by region.</dd>
+          <dt><kbd>g</kbd></dt><dd>Grab a card at the cursor. Press again to place it.</dd>
+          <dt><kbd>t d</kbd> <kbd>t g</kbd></dt><dd>Switch 2D and 3D, or toggle the grid.</dd>
+          <dt><kbd>z</kbd> <kbd>?</kbd></dt><dd>Toggle Zen mode or open this guide.</dd>
+        </dl></section>
+        <section><h3>Parts</h3><dl>
+          <dt><kbd>a a</kbd> <kbd>v</kbd></dt><dd>Add at the cursor or select a card.</dd>
+          <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, then toggle mute.</dd>
+          <dt><kbd>i</kbd> <kbd>q</kbd></dt><dd>Edit the selected card or clear selection.</dd>
+          <dt><kbd>._spectrum()</kbd></dt><dd>Show a visual on a card. Omit <kbd>_</kbd> for the bottom panel.</dd>
+          <dt><kbd>y y</kbd> <kbd>p p</kbd> <kbd>d d</kbd></dt><dd>Copy, paste, or delete at the cursor.</dd>
+          <dt><kbd>Ctrl/⌘ Z</kbd></dt><dd>Undo. Hold Shift to redo.</dd>
+        </dl></section>
+        <section><h3>Code editor</h3><dl>
+          <dt><kbd>i</kbd> <kbd>v</kbd></dt><dd>Enter Insert or Visual mode from Vim Normal mode.</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Return to Normal mode. Press again to close the editor.</dd>
+        </dl></section>
+        <section><h3>Playback and files</h3><dl>
+          <dt><kbd>Ctrl/⌘ Enter</kbd></dt><dd>Play or apply edits.</dd>
+          <dt><kbd>Ctrl/⌘ .</kbd></dt><dd>Stop playback.</dd>
+          <dt><kbd>Ctrl/⌘ S</kbd> <kbd>:w</kbd></dt><dd>Save. Add Shift to the keyboard shortcut for Save as.</dd>
+          <dt><kbd>:e</kbd></dt><dd>Open from the Vim editor. Use <kbd>:l</kbd> on the canvas.</dd>
+        </dl></section>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="sounds-dialog" aria-labelledby="sounds-title">
+    <form method="dialog"><div class="panel-title"><h2 id="sounds-title">Sounds</h2><button aria-label="Close sounds">×</button></div></form>
+    <div class="sound-filters">
+      <input id="sound-search" type="search" aria-label="Search sounds" placeholder="Search sounds">
+      <select id="sound-type" aria-label="Sound type"><option value="all">All sounds</option><option value="instrument">Instruments</option><option value="sample">Samples</option><option value="synth">Synths</option><option value="tr909">Roland TR-909</option></select>
+    </div>
+    <ul id="sound-list"></ul>
+    <p id="sound-status" class="panel-footer" role="status">Loading sounds…</p>
+  </dialog>
+  <dialog id="source-dialog"><form method="dialog"><div class="panel-title"><h2>Composition source</h2><button aria-label="Close dialog">×</button></div><pre id="source-code"></pre><div class="panel-footer"><button type="button" id="download">Download .strudel.js</button></div></form></dialog>
+</body>
+</html>
