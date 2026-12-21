@@ -1,6 +1,10 @@
 import { samples } from '@strudel/web';
+import { clubSynths, registerClubSynths } from './club-synths.js';
 
-export const instruments = {
+type Instrument = { label: string; previewNote?: string; tags?: readonly string[]; variantNames?: readonly string[] };
+
+export const instruments: Record<string, Instrument> = {
+    ...clubSynths,
     piano: { label: 'Grand piano', previewNote: 'c4' },
     synth: { label: 'FM synth', previewNote: 'c4' },
     acoustic_guitar: { label: 'Acoustic guitar', previewNote: 'e3' },
@@ -9,7 +13,7 @@ export const instruments = {
 };
 
 export function instrumentFor(name: string) {
-    return Object.hasOwn(instruments, name) ? instruments[name as keyof typeof instruments] : undefined;
+    return Object.hasOwn(instruments, name) ? instruments[name] : undefined;
 }
 
 const pianoBase = 'https://raw.githubusercontent.com/felixroos/dough-samples/9eacfc86ec4393e68a463ff52b01c19cfaa77f38/piano/';
@@ -21,6 +25,7 @@ function pitches(notes: string, filename: (note: string) => string) {
 }
 
 export async function registerInstruments() {
+    registerClubSynths();
     await Promise.all([
         samples({ piano: pitches('A0 C1 Ds1 Fs1 A1 C2 Ds2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Fs5 A5 C6 Ds6 Fs6 A6 C7 Ds7 Fs7 A7 C8', note => `${note}v8.mp3`) }, pianoBase),
         samples({

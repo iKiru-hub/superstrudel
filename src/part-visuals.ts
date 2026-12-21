@@ -1,11 +1,12 @@
 import { appearance, palette, partTint } from './themes.js';
 import type { Transport, MusicEvent } from './audio.js';
+import { eventHistory, eventLookahead, eventLanes } from './event-lanes.js';
 import type { Node as Part } from './graphing.js';
 import { visualDirectives, visualModes, visualNames } from './visual-directives.js';
 import type { VisualMode } from './visual-directives.js';
 
 type Rect = { x: number; y: number; width: number; height: number };
-type Series = { id: string; color: string; traceColor?: string };
+type Series = { id: string; name: string; color: string; traceColor?: string };
 const wave = new Float32Array(4096);
 const fft = new Float32Array(2048);
 const lowHz = 30;
@@ -15,43 +16,80 @@ const maxDb = 0;
 const frequencyPosition = (hz: number) => Math.log(hz / lowHz) / Math.log(highHz / lowHz);
 const usesAudio = (mode?: VisualMode) => mode === 'waveform' || mode === 'spectrum';
 
-function pitch(event: MusicEvent) {
-    if (typeof event.note === 'number' && Number.isFinite(event.note)) return event.note;
-    if (typeof event.note === 'string') {
-        const note = /^([a-g])([#b]?)(-?\d+)$/i.exec(event.note);
-        if (note) {
-            const semitones = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
-            const key = note[1].toLowerCase() as keyof typeof semitones;
-            return (Number(note[3]) + 1) * 12 + semitones[key] + (note[2] === '#' ? 1 : note[2] === 'b' ? -1 : 0);
+type EventLanes = ReturnType<typeof eventLanes>;
+
+function eventPlot(ctx: CanvasRenderingContext2D, area: Rect, series: Series[], now: number, piano: boolean, lanes: EventLanes) {
+    const { rows, hits, pitched } = lanes;
+    const gutter = rows.length ? Math.min(series.length > 1 ? 108 : 47, area.width * .42) : 25;
+    const plot = { x: area.x + gutter, y: area.y + 5, width: area.width - gutter - 4, height: area.height - 8 };
+    if (plot.width < 5 || plot.height < 6) return;
+    const timeline = eventHistory + eventLookahead;
+    const pitchHeight = piano ? 0 : rows.length && !pitched ? 0
+        : rows.length ? plot.height - Math.min(plot.height * .57, rows.length * 13) : plot.height;
+    const rowHeight = (plot.height - pitchHeight) / Math.max(1, rows.length);
+    const indices = new Map(rows.map((row, i) => [row, i]));
+    const parts = new Map(series.map(part => [part.id, part]));
+
+    ctx.fillStyle = palette.editor;
+    ctx.fillRect(plot.x, plot.y, plot.width, plot.height);
+    ctx.font = '9px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    ctx.lineWidth = 1;
+
+    const guide = (label: string, y: number) => {
+        ctx.fillStyle = palette.line;
+        ctx.fillRect(plot.x, y, plot.width, .7);
+        ctx.fillStyle = palette.muted;
+        ctx.fillText(label, plot.x - 4, y, gutter - 6);
+    };
+    if (pitchHeight) {
+        const top = plot.y + 2.5;
+        const range = pitchHeight - 5;
+        for (const [label, fraction] of [['C6', 0], ['C4', .5], ['C2', 1]] as const) {
+            guide(label, top + fraction * range);
         }
     }
-    if (typeof event.frequency === 'number' && event.frequency > 0) return 69 + 12 * Math.log2(event.frequency / 440);
-}
+    const labelStep = Math.max(1, Math.ceil(10 / rowHeight));
+    rows.forEach((row, i) => {
+        const y = plot.y + pitchHeight + i * rowHeight;
+        if (i % 2 === 0) {
+            ctx.fillStyle = palette.line;
+            ctx.globalAlpha = .25;
+            ctx.fillRect(plot.x, y, plot.width, rowHeight);
+            ctx.globalAlpha = 1;
+        }
+        if (i % labelStep !== 0) return;
+        const part = parts.get(row.part)!;
+        ctx.fillStyle = palette.muted;
+        const label = series.length > 1 ? `${part.name} · ${row.label}` : row.label;
+        ctx.fillText(label, plot.x - 4, y + rowHeight / 2, gutter - 6);
+    });
 
-function punchcard(ctx: CanvasRenderingContext2D, plot: Rect, events: MusicEvent[], colors: Map<string, string>, now: number) {
-    const left = now - 3.2;
-    for (const event of events) {
-        const fallback = colors.get(event.id);
-        if (!fallback || event.time > now + .8 || event.time + event.duration < left) continue;
-        const midi = pitch(event);
-        // Unpitched sounds have their own row. Pitched sounds share the same C2–C6 scale.
-        const lane = midi === undefined ? .96 : .9 * (1 - Math.max(0, Math.min(1, (midi - 36) / 48)));
-        const height = 5;
-        const x = plot.x + (event.time - left) * plot.width / 4;
-        const y = plot.y + lane * (plot.height - height);
-        const width = Math.max(2, event.duration * plot.width / 4 - .75);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.x, plot.y, plot.width, plot.height);
+    ctx.clip();
+    for (const { event, midi, lane } of hits) {
+        const x = plot.x + (event.time - now + eventHistory) * plot.width / timeline;
+        const width = Math.max(2, event.duration * plot.width / timeline - .75);
+        const height = lane ? Math.max(1, Math.min(rowHeight * .74, 10)) : 5;
+        const fraction = 1 - Math.max(0, Math.min(1, ((midi ?? 36) - 36) / 48));
+        const y = lane ? plot.y + pitchHeight + indices.get(lane)! * rowHeight + (rowHeight - height) / 2
+            : plot.y + fraction * (pitchHeight - height);
         const future = event.time > now;
-        ctx.fillStyle = ctx.strokeStyle = fallback;
-        if (event.color) ctx.fillStyle = ctx.strokeStyle = event.color;
+        ctx.fillStyle = ctx.strokeStyle = event.color ?? parts.get(event.id)!.color;
         ctx.globalAlpha = future ? .13 : .25;
         ctx.fillRect(x, y, width, height);
-        ctx.globalAlpha = future ? .55 : 1;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + .5, y + .5, width - 1, height - 1);
+        if (height > 1) {
+            ctx.globalAlpha = future ? .55 : 1;
+            ctx.strokeRect(x + .5, y + .5, width - 1, height - 1);
+        }
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette.accent;
-    ctx.fillRect(plot.x + .8 * plot.width, plot.y, 1, plot.height);
+    ctx.fillRect(plot.x + eventHistory * plot.width / timeline, plot.y, 1, plot.height);
+    ctx.restore();
 }
 
 function waveform(ctx: CanvasRenderingContext2D, plot: Rect, analyser: AnalyserNode | undefined) {
@@ -82,16 +120,22 @@ function spectrum(ctx: CanvasRenderingContext2D, plot: Rect, analyser: AnalyserN
     }
 }
 
-function drawPlot(ctx: CanvasRenderingContext2D, area: Rect, mode: VisualMode, series: Series[], transport: Transport) {
-    const plot = { x: area.x + (mode === 'spectrum' ? 28 : mode === 'punchcard' ? 25 : 0), y: area.y + 5,
-        width: area.width - (mode === 'spectrum' ? 36 : mode === 'punchcard' ? 29 : 2), height: area.height - (mode === 'spectrum' ? 20 : 8) };
+function drawPlot(ctx: CanvasRenderingContext2D, area: Rect, mode: VisualMode, series: Series[], transport: Transport, lanes?: EventLanes) {
+    if (mode === 'punchcard' || mode === 'pianoroll') {
+        const now = transport.time;
+        const piano = mode === 'pianoroll';
+        eventPlot(ctx, area, series, now, piano, lanes ?? eventLanes(transport.events, series, now, piano));
+        return;
+    }
+    const plot = { x: area.x + (mode === 'spectrum' ? 28 : 0), y: area.y + 5,
+        width: area.width - (mode === 'spectrum' ? 36 : 2), height: area.height - (mode === 'spectrum' ? 20 : 8) };
     if (plot.width < 5 || plot.height < 6) return;
     ctx.font = '9px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = palette.editor;
     ctx.fillRect(plot.x, plot.y, plot.width, plot.height);
     for (const [label, fraction] of mode === 'spectrum' ? [['0', 0], ['−45', .5], ['−90', 1]] as const
-        : mode === 'punchcard' ? [['C6', 0], ['C4', .45], ['C2', .9]] as const : [['', .5]] as const) {
+        : [['', .5]] as const) {
         const y = plot.y + fraction * plot.height;
         ctx.fillStyle = palette.line;
         ctx.fillRect(plot.x, y, plot.width, 1);
@@ -113,17 +157,12 @@ function drawPlot(ctx: CanvasRenderingContext2D, area: Rect, mode: VisualMode, s
     }
     ctx.save();
     ctx.beginPath(); ctx.rect(plot.x, plot.y, plot.width, plot.height); ctx.clip();
-    if (mode === 'punchcard') {
-        punchcard(ctx, plot, transport.events, new Map(series.map(part => [part.id, part.color])), transport.time);
-    } else {
-        for (const part of series) {
-            const analyser = transport.analyserFor(part.id);
-            ctx.fillStyle = ctx.strokeStyle = part.color;
-            if (part.traceColor) ctx.fillStyle = ctx.strokeStyle = part.traceColor;
-            ctx.globalAlpha = series.length > 1 ? .65 : 1;
-            if (mode === 'waveform') waveform(ctx, plot, analyser);
-            else if (analyser) spectrum(ctx, plot, analyser);
-        }
+    for (const part of series) {
+        const analyser = transport.analyserFor(part.id);
+        ctx.fillStyle = ctx.strokeStyle = part.traceColor ?? part.color;
+        ctx.globalAlpha = series.length > 1 ? .65 : 1;
+        if (mode === 'waveform') waveform(ctx, plot, analyser);
+        else if (analyser) spectrum(ctx, plot, analyser);
     }
     ctx.restore();
 }
@@ -156,7 +195,7 @@ export class PartVisuals {
             const { global } = cached.result;
             const legacy = text === part.notes[0]?.content && !global.size && part.partDisplay !== 'code' ? part.partDisplay : undefined;
             const inline = cached.result.inline ?? legacy;
-            const series = { id: part.id, color: partTint(part.savedColor), traceColor: latestEvents.get(part.id)?.color };
+            const series = { id: part.id, name: part.name, color: partTint(part.savedColor), traceColor: latestEvents.get(part.id)?.color };
             all.push(series);
             for (const mode of global) groups.get(mode)!.push(series);
             if (dock && [...global].some(usesAudio)) analyse.add(part.id);
@@ -191,10 +230,23 @@ export class PartVisuals {
         }
         transport.setAudioDisplays(analyse);
         if (dock) {
-            const modes = visualModes.filter(mode => mode === 'punchcard' || groups.get(mode)!.length > 0);
+            const plots = visualModes.flatMap(mode => {
+                const marked = groups.get(mode)!;
+                if (mode !== 'punchcard' && !marked.length) return [];
+                const series = marked.length ? marked : all;
+                const lanes = mode === 'punchcard' || mode === 'pianoroll'
+                    ? eventLanes(transport.events, series, now, mode === 'pianoroll') : undefined;
+                const rows = lanes?.rows.length ?? 0;
+                const pitchRoom = mode === 'punchcard' && lanes?.pitched ? 42 : 0;
+                return [{ mode, series, lanes, height: Math.max(94, Math.min(174, 28 + rows * 12 + pitchRoom)) }];
+            });
             const width = dock.clientWidth;
-            const columns = width >= 480 ? modes.length : 1;
-            const height = Math.ceil(modes.length / columns) * 94;
+            const columns = Math.max(1, Math.min(plots.length, Math.floor(width / 230)));
+            const heights: number[] = [];
+            for (let i = 0; i < plots.length; i += columns) {
+                heights.push(Math.max(...plots.slice(i, i + columns).map(plot => plot.height)));
+            }
+            const height = heights.reduce((sum, row) => sum + row, 0);
             dock.style.height = `${height}px`;
             const scale = Math.min(2, devicePixelRatio);
             const pixelWidth = Math.round(width * scale);
@@ -205,17 +257,17 @@ export class PartVisuals {
             ctx.setTransform(scale, 0, 0, scale, 0, 0);
             ctx.clearRect(0, 0, width, height);
             const cell = width / columns;
-            modes.forEach((mode, index) => {
+            plots.forEach(({ mode, series, lanes }, index) => {
+                const row = Math.floor(index / columns);
                 const x = cell * (index % columns) + 10;
-                const y = Math.floor(index / columns) * 94;
+                const y = heights.slice(0, row).reduce((sum, height) => sum + height, 0);
                 ctx.fillStyle = palette.muted;
                 ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
                 ctx.font = '11px system-ui, sans-serif';
                 ctx.fillText(visualNames[mode], x, y + 15);
-                const series = groups.get(mode)!;
-                drawPlot(ctx, { x, y: y + 18, width: cell - 20, height: 72 }, mode, series.length ? series : all, transport);
+                drawPlot(ctx, { x, y: y + 18, width: cell - 20, height: heights[row] - 22 }, mode, series, transport, lanes);
             });
-            dock.setAttribute('aria-label', modes.map(mode => visualNames[mode]).join(', '));
+            dock.setAttribute('aria-label', plots.map(({ mode }) => visualNames[mode]).join(', '));
         }
     }
 }

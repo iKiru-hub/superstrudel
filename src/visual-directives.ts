@@ -1,14 +1,14 @@
 import { parse } from 'acorn';
 import type { CallExpression, Node } from 'acorn';
 
-export const visualModes = ['punchcard', 'waveform', 'spectrum'] as const;
+export const visualModes = ['punchcard', 'pianoroll', 'waveform', 'spectrum'] as const;
 export type VisualMode = typeof visualModes[number];
-export const visualNames: Record<VisualMode, string> = { punchcard: 'Punchcard', waveform: 'Waveform', spectrum: 'Spectrum' };
+export const visualNames: Record<VisualMode, string> = { punchcard: 'Punchcard', pianoroll: 'Piano roll', waveform: 'Waveform', spectrum: 'Spectrum' };
 
 export function visualDirectives(source: string) {
     const global = new Set<VisualMode>();
     const calls: { start: number; end: number; mode: VisualMode; inline: boolean }[] = [];
-    if (!/\b_?(punchcard|waveform|spectrum)\b/.test(source)) return { source, global, inline: undefined };
+    if (!/\b_?(punchcard|pianoroll|waveform|spectrum)\b/.test(source)) return { source, global, inline: undefined };
     function visit(node: Node) {
         if (node.type === 'CallExpression') {
             const call = node as CallExpression;

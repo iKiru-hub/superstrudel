@@ -1110,8 +1110,15 @@ export class Environment {
                 }
 
             } else if (code.arg1 === 'visual-object' && this.selectedVisualLink) {
-                if (code.arg2 === 'edit') this.onEditVisualLink?.(this.selectedVisualLink);
-                else if (code.arg2 === 'quit') this.deselect();
+                if (code.arg2 === 'delete') {
+                    const link = this.graph.visualLinks.find(candidate => candidate.id === this.selectedVisualLink);
+                    if (link) this.graph.removeVisualLink(link, link.target);
+                    this.deselect();
+                } else if (code.arg2 === 'edit') {
+                    this.onEditVisualLink?.(this.selectedVisualLink);
+                } else if (code.arg2 === 'quit') {
+                    this.deselect();
+                }
             } else if (code.arg1 === 'visual-object' && this.selectedVisual) {
                 if (code.arg2 === 'link' || code.arg2 === 'unlink') {
                     this.changeSelectedVisualLinks(code.arg2 === 'unlink');

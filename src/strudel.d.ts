@@ -17,7 +17,13 @@ declare module '@strudel/web' {
     };
     export function initStrudel(options: { audioContext: AudioContext; prebake?: () => Promise<void>; onSchedule(hap: Hap, time: number, cps: number): unknown }): Promise<Runtime>;
     type SampleBank = string[] | Record<string, string[]>;
-    type Sound = { data: { type?: string; samples?: SampleBank } };
+    type SoundSource = { node: AudioNode; nodes?: Record<string, AudioNode | AudioNode[]>; stop?: (time: number) => void };
+    type SoundTrigger = (time: number, value: Value, onEnded: () => void, cps: number) =>
+        SoundSource | undefined | Promise<SoundSource | undefined>;
+    type SoundData = { type?: string; samples?: SampleBank; variants?: number };
+    type Sound = { data: SoundData; onTrigger: SoundTrigger };
+    export function registerSound(name: string, trigger: SoundTrigger, data: SoundData): void;
+    export function getSound(name: string): Sound | undefined;
     export const soundMap: { get(): Record<string, Sound> };
     export function samples(map: Record<string, string | string[] | Record<string, string | string[]>>, baseUrl?: string): Promise<void>;
     export function getSampleBuffer(value: Value, bank: SampleBank): Promise<{ buffer: AudioBuffer; playbackRate: number }>;

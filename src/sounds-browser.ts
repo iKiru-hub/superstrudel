@@ -18,9 +18,11 @@ export function installSoundsBrowser(transport: Transport) {
         const results = sounds.filter(sound => {
             const tr909 = sound.name.startsWith('rolandtr909_');
             const instrument = instrumentFor(sound.name);
-            return (sound.name.includes(find) || instrument?.label.toLowerCase().includes(find) || tr909 && 'roland tr-909'.includes(find)) &&
+            const text = [sound.name, instrument?.label, ...(instrument?.tags ?? []), tr909 ? 'Roland TR-909' : '']
+                .join(' ').toLowerCase();
+            return text.includes(find) &&
                 (filter.value === 'all' || filter.value === sound.type || filter.value === 'tr909' && tr909 ||
-                    filter.value === 'instrument' && instrument);
+                    filter.value === 'instrument' && instrument || filter.value === 'club' && instrument?.tags?.length);
 
         });
         rows.replaceChildren();
@@ -37,8 +39,10 @@ export function installSoundsBrowser(transport: Transport) {
             play.setAttribute('aria-label', `Preview ${sound.name}`);
             const variant = document.createElement('select');
             variant.setAttribute('aria-label', `Variant for ${sound.name}`);
-            for (let i = 0; i < sound.variants; i++) variant.add(new Option(String(i), String(i)));
-            const snippet = () => `${instrument ? `note("${instrument.previewNote}").` : ''}s("${sound.name}${variant.value !== '0' ? `:${variant.value}` : ''}")`;
+            for (let i = 0; i < sound.variants; i++) {
+                variant.add(new Option(instrument?.variantNames?.[i] ?? String(i), String(i)));
+            }
+            const snippet = () => `${instrument?.previewNote ? `note("${instrument.previewNote}").` : ''}s("${sound.name}${variant.value !== '0' ? `:${variant.value}` : ''}")`;
             const code = document.createElement('div');
             code.className = 'sound-name';
             name.textContent = snippet();
@@ -71,7 +75,7 @@ export function installSoundsBrowser(transport: Transport) {
         try {
             sounds = await transport.sounds();
             render();
-            status.textContent = 'Instruments and TR-909 samples download on first use.';
+            status.textContent = 'Synths play locally. Remote samples download on first use.';
         } catch (error) { status.textContent = message(error); }
     };
 }

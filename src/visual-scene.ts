@@ -62,6 +62,56 @@ function readAudio(analyser: AnalyserNode, signal: Signal, wave: Float32Array<Ar
     }
 }
 
+const heatStops = ['#162442', '#284c9c', '#1685a5', '#55c2a3', '#f4cd70', '#f4825d', '#fff1be']
+    .map(color => new THREE.Color(color));
+const heatPalette = Array.from({ length: 256 }, (_, i) => {
+    const index = i / 255 * (heatStops.length - 1);
+    const start = Math.floor(index);
+    return heatStops[start].clone().lerp(heatStops[Math.min(start + 1, heatStops.length - 1)], index - start);
+});
+
+function waterfallMesh() {
+    const surface = new THREE.BufferGeometry();
+    const wire = new THREE.BufferGeometry();
+    const positions = new THREE.BufferAttribute(new Float32Array(trails * bands * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage);
+    const colors = new THREE.BufferAttribute(new Float32Array(trails * bands * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage);
+    const faces: number[] = [];
+    const lines: number[] = [];
+    for (let row = 1; row < trails; row++) {
+        for (let band = 0; band < bands - 1; band++) {
+            const front = (row - 1) * bands + band;
+            const back = front + bands;
+            faces.push(front, front + 1, back, front + 1, back + 1, back);
+            lines.push(back, back + 1);
+        }
+        // Every third band also runs along the time axis to show the surface shape.
+        for (let band = 0; band < bands; band++) {
+            if (band % 3 === 0 || band === bands - 1) lines.push((row - 1) * bands + band, row * bands + band);
+        }
+    }
+    const wireIndicesPerRow = lines.length / (trails - 1);
+    surface.setAttribute('position', positions);
+    surface.setAttribute('color', colors);
+    surface.setIndex(faces);
+    wire.setAttribute('position', positions);
+    wire.setIndex(lines);
+
+    const mesh = new THREE.Mesh(surface, new THREE.MeshBasicMaterial({
+        side: THREE.DoubleSide, vertexColors: true, transparent: true,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    }));
+    const grid = new THREE.LineSegments(wire, new THREE.LineBasicMaterial({
+        color: '#b3c9e8', transparent: true, depthWrite: false,
+    }));
+    mesh.frustumCulled = grid.frustumCulled = false;
+    mesh.renderOrder = 1;
+    grid.renderOrder = 2;
+    mesh.visible = grid.visible = false;
+    return { mesh, grid, positions, colors, wireIndicesPerRow };
+}
+
 function orbitRibbon() {
     const geometry = new THREE.BufferGeometry();
     const positions = new THREE.BufferAttribute(new Float32Array(samples * 6), 3).setUsage(THREE.DynamicDrawUsage);
@@ -133,9 +183,9 @@ export class VisualObject {
     private readonly core = new THREE.Mesh(new THREE.IcosahedronGeometry(.049, 1),
         new THREE.MeshBasicMaterial({ wireframe: true, transparent: true, depthWrite: false }));
     private readonly rings = Array.from({ length: 5 }, () => trace(samples, true));
-    private readonly terrain = Array.from({ length: trails }, () => trace(bands));
+    private readonly spectrumFront = trace(bands);
+    private readonly waterfall = waterfallMesh();
     private readonly history = Array.from({ length: trails }, () => new Float32Array(bands));
-    private readonly historyColor = Array.from({ length: trails }, () => new THREE.Color());
     private readonly historyTimes = Array<number>(trails).fill(-Infinity);
     private readonly axis = new THREE.Group();
     private readonly grid = axisGrid();
@@ -168,7 +218,7 @@ export class VisualObject {
         this.labelCanvas.width = 512;
         this.labelCanvas.height = 72;
         this.labelTexture.colorSpace = THREE.SRGBColorSpace;
-        this.shape.add(this.halo, this.ticks, this.core, this.ribbon, ...this.rings, ...this.terrain, this.bars, this.label);
+        this.shape.add(this.halo, this.ticks, this.core, this.ribbon, ...this.rings, this.spectrumFront, this.waterfall.mesh, this.waterfall.grid, this.bars, this.label);
         this.bars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         this.bars.frustumCulled = false;
         this.axis.add(this.grid, ...this.frequencyLabels, ...this.levelLabels, ...this.timeLabels);
@@ -246,11 +296,12 @@ export class VisualObject {
         this.label.scale.set(.78 * labelScale, .112 * labelScale, 1);
         this.ribbon.visible = this.core.visible = this.ticks.visible = data.shape === 'orbit';
         this.rings.forEach(line => { line.visible = data.shape === 'orbit'; });
-        if (data.shape === 'orbit') this.terrain.forEach(line => { line.visible = false; });
+        this.spectrumFront.visible = data.shape === 'spectrum';
         this.axis.visible = data.shape === 'spectrum';
         this.bars.visible = data.shape === 'spectrum';
 
         if (data.shape === 'orbit') {
+            this.waterfall.mesh.visible = this.waterfall.grid.visible = false;
             this.core.scale.setScalar(.85 + this.strength * 1.65);
             this.core.rotation.set(spin * 2, spin * 1.5, spin);
             this.core.material.color.copy(this.color);
@@ -296,31 +347,25 @@ export class VisualObject {
         if (time - this.historyTime >= historyInterval) {
             this.historyTime = time;
             const oldest = this.history.pop()!;
-            const hue = this.historyColor.pop()!;
             this.historyTimes.pop();
             oldest.set(this.liveSpectrum);
             this.history.unshift(oldest);
-            this.historyColor.unshift(hue.copy(this.color));
             this.historyTimes.unshift(time);
         }
         this.drawAxes();
         this.label.position.y = -.55;
-        for (let row = trails - 1; row >= 0; row--) {
-            const line = this.terrain[row];
-            const vertices = line.geometry.getAttribute('position');
-            const trace = row === 0 ? this.liveSpectrum : this.history[row];
-            const age = (time - this.historyTimes[row]) / spectrumScale.historyMs;
-            line.visible = row === 0 || (this.depth > .015 && age <= 1);
-            if (!line.visible) continue;
-            line.material.color.copy(this.historyColor[row]);
-            line.material.opacity = row === 0 ? .98 : (.72 - age * .43) * this.depth;
-            for (let i = 0; i < bands; i++) {
-                const x = spectrumWidth * (i / (bands - 1) - .5);
-                const y = spectrumFloor + trace[i] * spectrumRange;
-                vertices.setXYZ(i, x, y, row === 0 ? 0 : -age * spectrumDepth * this.depth);
-            }
-            vertices.needsUpdate = true;
+        this.drawWaterfall(time);
+        const front = this.spectrumFront.geometry.getAttribute('position');
+        this.spectrumFront.material.color.copy(this.color);
+        this.spectrumFront.material.opacity = .98;
+        this.spectrumFront.renderOrder = 3;
+        for (let i = 0; i < bands; i++) {
+            front.setXYZ(i, spectrumWidth * (i / (bands - 1) - .5),
+                spectrumFloor + this.liveSpectrum[i] * spectrumRange, .009);
         }
+        front.needsUpdate = true;
+        this.bars.material.opacity = .8 * (1 - this.depth);
+        this.bars.visible = this.depth < .98;
         for (let i = 0; i < bands; i++) {
             const height = Math.max(.002, this.liveSpectrum[i] * spectrumRange);
             this.barTransform.position.set(spectrumWidth * (i / (bands - 1) - .5), spectrumFloor + height / 2, .008);
@@ -331,6 +376,34 @@ export class VisualObject {
         }
         this.bars.instanceMatrix.needsUpdate = true;
         if (this.bars.instanceColor) this.bars.instanceColor.needsUpdate = true;
+    }
+
+    private drawWaterfall(time: number) {
+        const { mesh, grid, positions, colors, wireIndicesPerRow } = this.waterfall;
+        mesh.visible = grid.visible = false;
+        if (this.depth < .015 || time - this.historyTimes[1] > spectrumScale.historyMs) return;
+
+        let rows = 0;
+        for (let row = 0; row < trails; row++) {
+            const age = row === 0 ? 0 : (time - this.historyTimes[row]) / spectrumScale.historyMs;
+            if (age > 1) break;
+            const trace = row === 0 ? this.liveSpectrum : this.history[row];
+            for (let band = 0; band < bands; band++) {
+                const level = trace[band];
+                const index = row * bands + band;
+                const heat = heatPalette[Math.round(level * 255)];
+                positions.setXYZ(index, spectrumWidth * (band / (bands - 1) - .5),
+                    spectrumFloor + level * spectrumRange, -age * spectrumDepth * this.depth);
+                colors.setXYZ(index, heat.r, heat.g, heat.b);
+            }
+            rows++;
+        }
+        positions.needsUpdate = colors.needsUpdate = true;
+        mesh.geometry.setDrawRange(0, (rows - 1) * (bands - 1) * 6);
+        grid.geometry.setDrawRange(0, (rows - 1) * wireIndicesPerRow);
+        mesh.material.opacity = this.depth * .94;
+        grid.material.opacity = this.depth * .38;
+        mesh.visible = grid.visible = true;
     }
 
     private drawAxes() {
@@ -375,7 +448,7 @@ export class VisualObject {
 
     dispose() {
         this.body.removeFromParent();
-        for (const line of [...this.rings, ...this.terrain, this.halo, this.bars, this.ribbon, this.ticks, this.core, this.grid]) {
+        for (const line of [...this.rings, this.spectrumFront, this.waterfall.mesh, this.waterfall.grid, this.halo, this.bars, this.ribbon, this.ticks, this.core, this.grid]) {
             line.geometry.dispose();
             line.material.dispose();
         }

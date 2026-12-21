@@ -41,7 +41,7 @@ export type GraphQueryRes = {
 
 // --- node
 
-export const partDisplays = ['code', 'punchcard', 'waveform', 'spectrum'] as const;
+export const partDisplays = ['code', 'punchcard', 'pianoroll', 'waveform', 'spectrum'] as const;
 export type PartDisplay = typeof partDisplays[number];
 
 export type NodeLook = GraphElementLook | 'face' | 'note' | 'media';

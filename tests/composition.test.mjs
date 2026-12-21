@@ -192,3 +192,31 @@ test('spectrum reads power on a fixed decibel scale', async () => {
     assert.equal(spectrumHeight(1), 1);
     assert.equal(spectrumHeight(2), 1);
 });
+
+test('piano roll directives select the card and dock without changing code offsets', () => {
+    const code = 's("hh bd")._pianoroll()\n  .pianoroll()\n  .gain(.4)';
+    const result = visualDirectives(code);
+    assert.equal(result.inline, 'pianoroll');
+    assert.deepEqual([...result.global], ['pianoroll']);
+    assert.equal(result.source.length, code.length);
+    assert.equal(result.source.indexOf('.gain'), code.indexOf('.gain'));
+    assert.doesNotMatch(result.source, /pianoroll/);
+});
+
+test('event displays keep different drum sounds and parts on separate lanes', async () => {
+    const { eventLanes } = await import('../src/event-lanes.ts');
+    const parts = [{ id: 'drums', name: 'Drums' }, { id: 'bass', name: 'Bass' }, { id: 'keys', name: 'Keys' }];
+    const events = [
+        { id: 'drums', sound: 'hh' }, { id: 'drums', sound: 'bb' }, { id: 'drums', sound: 'hh' },
+        { id: 'bass', note: 'C3' }, { id: 'keys', note: 48 }, { id: 'drums', sound: 'sd', time: 25 },
+    ].map(event => ({ time: 10, duration: .1, ...event }));
+    const punch = eventLanes(events, parts, 10, false);
+    assert.deepEqual(punch.rows.map(row => row.label), ['bb', 'hh']);
+    assert.equal(punch.hits[0].lane, punch.hits[2].lane);
+    assert.notEqual(punch.hits[0].lane, punch.hits[1].lane);
+    assert.equal(punch.hits[3].midi, 48);
+    const piano = eventLanes(events, parts, 10, true);
+    assert.deepEqual(piano.rows.map(row => [row.part, row.label]), [
+        ['drums', 'bb'], ['drums', 'hh'], ['bass', 'C3'], ['keys', 'C3'],
+    ]);
+});

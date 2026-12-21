@@ -393,6 +393,7 @@ function saveAction() { void save().catch(error => notify(message(error), true))
 const instrumentHelp = element('help-instruments');
 for (const [label, snippet] of [
     ...Object.entries(instruments).map(([name, instrument]) => [instrument.label, `s("${name}")`]),
+    ['303 square wave', 's("tb303:1")'],
     ['Roland TR-909', '.bank("RolandTR909")'],
 ]) {
     const name = document.createElement('dt');

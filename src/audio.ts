@@ -88,7 +88,7 @@ export class Transport {
         return Object.entries(soundMap.get()).filter(([, sound]) => sound?.data).map(([name, { data }]) => ({
             name,
             type: data.type ?? (data.samples ? 'sample' : 'other'),
-            variants: Array.isArray(data.samples) ? data.samples.length : 1,
+            variants: data.variants ?? (Array.isArray(data.samples) ? data.samples.length : 1),
         })).sort((a, b) => a.name.localeCompare(b.name));
     }
 
@@ -105,13 +105,14 @@ export class Transport {
         await this.unlockAudio();
         const sound = soundMap.get()[name]?.data;
         if (!sound) throw new Error(`Sound “${name}” isn't loaded.`);
-        const note = instrumentFor(name)?.previewNote;
+        const instrument = instrumentFor(name);
+        const note = instrument ? instrument.previewNote : !sound.samples ? 'c4' : undefined;
         const value = { s: name, n: index, gain: .65, clip: 1, release: .035, ...(note ? { note } : {}) };
         const sample = sound.samples ? await getSampleBuffer(value, sound.samples) : undefined;
         if (request !== this.previewRequest) return;
         this.setOutput(this.volume);
         if (!sample) {
-            await superdough({ ...value, note: 'c4' }, this.time + .06, .45, .5);
+            await superdough(value, this.time + .06, .45, .5);
             return;
         }
         // Audition the original recording through the master gain with a short fade.
