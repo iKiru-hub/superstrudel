@@ -82,3 +82,113 @@ test('visual scanning preserves quoted text and leaves unfinished code for Strud
     const draft = 'note("c4")._spectrum(';
     assert.equal(visualDirectives(draft).source, draft);
 });
+
+test('stack and sequence generation preserves loose playback and muted slots', async () => {
+    const { arrange, cat, pure, silence, stack } = await import('@strudel/core');
+    const original = project();
+    original.setup = '';
+    const [bass, lead] = original.graph.nodes;
+    bass.notes[0].content = 'pure("bass")';
+    lead.notes[0].content = 'pure("lead")';
+    original.graph.nodes.push({ ...structuredClone(lead), id: 'drums', notes: [{ title: 'Drums', content: 'pure("drums")' }] });
+    original.graph.containers.push({ id: 'rhythm', name: 'Rhythm', nodes: ['bass'], tightness: 2 });
+    original.graph.sequenceEdges = [{ id: 'next', from: 'rhythm', to: 'lead' }];
+    function play() {
+        const { source } = buildComposition(original);
+        const start = source.lastIndexOf('\nstack(');
+        return new Function('setcps', 'arrange', 'cat', 'pure', 'silence', 'stack',
+            source.slice(0, start) + '\nreturn ' + source.slice(start + 1))(() => {}, arrange, cat, pure, silence, stack);
+    }
+    const cycle = (pattern, i) => pattern.queryArc(i, i + 1).map(event => event.value).sort();
+    assert.match(buildComposition(original).source, /cat\(stack\(/);
+    assert.deepEqual(cycle(play(), 0), ['bass', 'drums']);
+    assert.deepEqual(cycle(play(), 1), ['drums', 'lead']);
+    lead.cycles = 2;
+    lead.muted = true;
+    const time = play();
+    assert.match(buildComposition(original).source, /arrange\(\[1, stack\(.+\)\], \[2, silence\]\)/);
+    assert.deepEqual([0, 1, 2, 3].map(i => cycle(time, i)), [['bass', 'drums'], ['drums'], ['drums'], ['bass', 'drums']]);
+    original.graph.containers[0].muted = true;
+    lead.muted = false;
+    assert.deepEqual([0, 1, 2, 3].map(i => cycle(play(), i)), [['drums'], ['drums', 'lead'], ['drums', 'lead'], ['drums']]);
+    assert.deepEqual(parseProject(serialize(original)), original);
+});
+
+test('older composition files with decorative containers still load', () => {
+    const original = project();
+    const previous = serialize(original);
+    const [header, ...code] = previous.split('\n');
+    const prefix = '// Superstrudel v1 ';
+    const metadata = JSON.parse(header.slice(prefix.length));
+    const container = { id: 'rhythm', name: 'Rhythm', nodes: ['bass', 'lead'], tightness: 2 };
+    metadata.graph.containers.push(container);
+    const imported = parseProject([prefix + JSON.stringify(metadata), ...code].join('\n'));
+    assert.deepEqual(imported.graph.containers, [container]);
+    assert.match(buildComposition(imported).source, /stack\(__ss_part_0\(\), __ss_part_1\(\)\)/);
+});
+
+test('sequence validation rejects loops, branches, stacked parts and invalid lengths', async () => {
+    const { parseGraphJson } = await import('../src/graph-json.ts');
+    const { graph } = project();
+    graph.nodes.push({ ...structuredClone(graph.nodes[1]), id: 'third' });
+    graph.sequenceEdges = [{ id: 'one', from: 'bass', to: 'lead' }];
+    assert.deepEqual(parseGraphJson(graph), graph);
+    graph.sequenceEdges.push({ id: 'two', from: 'lead', to: 'bass' });
+    assert.throws(() => parseGraphJson(graph), /without a loop/);
+    graph.sequenceEdges[1] = { id: 'two', from: 'bass', to: 'third' };
+    assert.throws(() => parseGraphJson(graph), /one incoming and one outgoing/);
+    graph.sequenceEdges.pop();
+    graph.containers.push({ id: 'stack', name: 'Stack', nodes: ['bass'], tightness: 2 });
+    assert.throws(() => parseGraphJson(graph), /loose parts or entire stacks/);
+    graph.sequenceEdges[0].from = 'stack';
+    graph.nodes[1].cycles = 0;
+    assert.throws(() => parseGraphJson(graph), /lead.cycles/);
+});
+
+test('active steps follow their applied cycle lengths through silent slots and loops', async () => {
+    const { activeSequenceSteps, arrangementSequences } = await import('../src/arrangement.ts');
+    const original = project();
+    const [bass, lead] = original.graph.nodes;
+    lead.cycles = 2;
+    lead.muted = true;
+    original.graph.sequenceEdges = [{ id: 'arrow', from: bass.id, to: lead.id }];
+    const applied = arrangementSequences(original.graph);
+
+    // Draft edits must not change the running sequence's timing.
+    lead.cycles = 5;
+    for (const [cycle, id] of [[-.1, undefined], [0, bass.id], [.99, bass.id], [1, lead.id],
+        [2.99, lead.id], [3, bass.id], [4, lead.id]]) {
+        assert.deepEqual([...activeSequenceSteps(applied, cycle)], id ? [id] : []);
+    }
+    const parallel = [...applied, [{ id: 'a', cycles: 1 }, { id: 'b', cycles: 1 }]];
+    assert.deepEqual([...activeSequenceSteps(parallel, 3)], [bass.id, 'b']);
+});
+
+test('visual objects and input code save with the composition without changing playable Strudel', async () => {
+    const { linkWeight, visualLinkStyle } = await import('../src/visual-model.ts');
+    const original = project();
+    const source = buildComposition(original, true).source;
+    original.graph.visualObjects = [{
+        id: 'orbit', name: 'Orbit', shape: 'orbit', position: [10, 4, -2],
+        size: 60, response: 1.4, pulse: .4, color: '#818aff',
+    }];
+    const style = visualLinkStyle(JSON.parse('{"color":"#3bbcab","intensity":2,"pulse":0.5}'));
+    original.graph.visualLinks = [{ id: 'send', kind: 'part', source: 'bass', target: 'orbit', ...style }];
+    assert.equal(buildComposition(original, true).source, source);
+    assert.deepEqual(parseProject(serialize(original)), original);
+    assert.equal(linkWeight(style, 0), 2);
+    assert.equal(linkWeight(style, .5), 1);
+    assert.throws(() => visualLinkStyle({ color: style.color, intensity: 30, pulse: 0 }), /Intensity/);
+    original.graph.visualLinks[0].source = 'missing';
+    assert.throws(() => parseProject(serialize(original)), /endpoints/);
+});
+
+test('spectrum reads power on a fixed decibel scale', async () => {
+    const { spectrumHeight } = await import('../src/visual-model.ts');
+    assert.equal(spectrumHeight(0), 0);
+    assert.equal(spectrumHeight(10 ** -9), 0);
+    assert.equal(spectrumHeight(10 ** -6), 1 / 3);
+    assert.equal(spectrumHeight(10 ** -3), 2 / 3);
+    assert.equal(spectrumHeight(1), 1);
+    assert.equal(spectrumHeight(2), 1);
+});

@@ -1,4 +1,8 @@
+import type { VisualObjectData, VisualLinkData, VisualSource } from './visual-model.js';
+import { arrangementRoots, sequenceProblem } from './arrangement.js';
+import type { SequenceEdge } from './arrangement.js';
 import { NodeMedia, mediaUrl } from './media.js';
+import { hasSoloParts, partIsAudible } from './part-mix.js';
 export { NodeMedia } from './media.js';
 import * as THREE from 'three';
 import * as C from './constants.js';
@@ -328,6 +332,7 @@ export class Node implements T.SelectableElement, T.LookableElement<T.NodeLook> 
 
     public notes: NodeNote[] = [];
     public muted = false;
+    public cycles = 1;
     public solo = false;
     public partDisplay: T.PartDisplay = 'code';
     public faces: NodeFace[] = [];
@@ -620,6 +625,9 @@ export class Graph {
     public edges: Edge[] = [];
     public selectedEdge: Edge | undefined;
     public containers: Container[] = [];
+    public sequenceEdges: SequenceEdge[] = [];
+    public visualObjects: VisualObjectData[] = [];
+    public visualLinks: VisualLinkData[] = [];
     private edgeTail = new THREE.Vector3();
     private edgeHead = new THREE.Vector3();
     private tailAttachment = new THREE.Vector3();
@@ -670,6 +678,7 @@ export class Graph {
             nodes: this.nodes.map(node => ({
                 id: node.id, name: node.name,
                 ...(node.muted ? { muted: true } : {}),
+                ...(node.cycles !== 1 ? { cycles: node.cycles } : {}),
                 ...(node.solo ? { solo: true } : {}),
                 ...(node.partDisplay === 'code' ? {} : { partDisplay: node.partDisplay }),
                 position: node.body.position.toArray() as [number, number, number],
@@ -694,9 +703,14 @@ export class Graph {
             })),
             containers: this.containers.map(container => ({
                 id: container.id, name: container.name, tightness: container.tightness,
+                ...(container.muted ? { muted: true } : {}),
+                ...(container.cycles !== 1 ? { cycles: container.cycles } : {}),
                 nodes: container.nodeIndices.map(index => this.nodes[index].id),
                 display: { look: container.look, defaultOrder: [...container.stateQueue.defaults] },
             })),
+            sequenceEdges: this.sequenceEdges.map(edge => ({ ...edge })),
+            ...(this.visualObjects.length ? { visualObjects: structuredClone(this.visualObjects) } : {}),
+            ...(this.visualLinks.length ? { visualLinks: structuredClone(this.visualLinks) } : {}),
             selected: this.state.selected.map(index => this.nodes[index].id),
         };
     }
@@ -719,6 +733,7 @@ export class Graph {
                 replacement.nodes.push(node);
                 node.id = saved.id;
                 node.muted = saved.muted ?? false;
+                node.cycles = saved.cycles ?? 1;
                 node.solo = saved.solo ?? false;
                 node.partDisplay = saved.partDisplay ?? 'code';
                 saved.notes.forEach(note => node.addNote(note.content, note.title));
@@ -763,6 +778,8 @@ export class Graph {
                 replacement.addContainer(saved.nodes.map(id => indices.get(id)!), saved.name, saved.tightness);
                 const container = replacement.containers.at(-1)!;
                 container.id = saved.id;
+                container.cycles = saved.cycles ?? 1;
+                container.muted = saved.muted ?? false;
                 if (saved.display) {
                     if (saved.display.look === 'name') container.setLook('name');
                     container.stateQueue.defaults = saved.display.defaultOrder;
@@ -784,6 +801,9 @@ export class Graph {
         this.edges = replacement.edges;
         this.selectedEdge = undefined;
         this.containers = replacement.containers;
+        this.sequenceEdges = data.sequenceEdges ?? [];
+        this.visualObjects = data.visualObjects ?? [];
+        this.visualLinks = data.visualLinks ?? [];
         this.state = replacement.state;
         this.hoveredIndex = undefined;
         this.grabbed = undefined;
@@ -793,6 +813,92 @@ export class Graph {
             this.nodes.forEach(node => parent.add(node.activeBody));
             this.edges.forEach(edge => parent.add(edge.body));
         }
+    }
+
+    public addVisual(position: VisualObjectData['position'], color: string): VisualObjectData {
+        let number = 1;
+        const names = new Set(this.visualObjects.map(visual => visual.name));
+        while (names.has(`Visual ${number}`)) number++;
+        const visual: VisualObjectData = {
+            id: THREE.MathUtils.generateUUID(), name: `Visual ${number}`, shape: 'orbit',
+            position: [...position], size: 38, response: 1.4, pulse: .15, color,
+        };
+        this.visualObjects.push(visual);
+        return visual;
+    }
+
+    public visualSource({ kind, source }: VisualSource) {
+        return kind === 'part' ? this.nodes.find(part => part.id === source)
+            : this.containers.find(stack => stack.id === source);
+    }
+
+    public addVisualLink(input: VisualSource, target: string): VisualLinkData | undefined {
+        const source = this.visualSource(input);
+        const visual = this.visualObjects.find(candidate => candidate.id === target);
+        if (!source || !visual || this.visualLinks.some(link =>
+            link.kind === input.kind && link.source === input.source && link.target === target)) return;
+        const color = this.visualLinks.some(link => link.target === target)
+            ? palette.keyword : visual.color;
+        const link = { ...input, id: THREE.MathUtils.generateUUID(), target, color, intensity: 1, pulse: 0 };
+        this.visualLinks.push(link);
+        return link;
+    }
+
+    public removeVisualLink(input: VisualSource, target: string): boolean {
+        const index = this.visualLinks.findIndex(link =>
+            link.kind === input.kind && link.source === input.source && link.target === target);
+        if (index === -1) return false;
+        this.visualLinks.splice(index, 1);
+        return true;
+    }
+
+    public deleteVisual(id: string) {
+        this.visualObjects = this.visualObjects.filter(visual => visual.id !== id);
+        this.visualLinks = this.visualLinks.filter(link => link.target !== id);
+    }
+
+    public linkSequence(from: string, to: string): string | undefined {
+        const edge = { id: THREE.MathUtils.generateUUID(), from, to };
+        const roots = new Set(arrangementRoots(this.snapshot()).map(root => root.id));
+        const problem = sequenceProblem([...this.sequenceEdges, edge], roots);
+        if (problem) return problem;
+        this.sequenceEdges.push(edge);
+    }
+
+    public unlinkSequence(from: string): SequenceEdge | undefined {
+        const index = this.sequenceEdges.findIndex(edge => edge.from === from);
+        if (index >= 0) return this.sequenceEdges.splice(index, 1)[0];
+    }
+
+    public stackForPart(index: number) {
+        return this.containers.find(container => container.nodeIndices.includes(index));
+    }
+
+    public removeStackMember(stackId: string, index: number): boolean {
+        const stack = this.containers.find(container => container.id === stackId);
+        if (!stack?.nodeIndices.includes(index)) return false;
+        stack.nodeIndices = stack.nodeIndices.filter(member => member !== index);
+        if (!stack.nodeIndices.length) this.removeContainer(stackId);
+        return true;
+    }
+
+    public canStack(index: number) {
+        const id = this.nodes[index].id;
+        return !this.stackForPart(index)
+            && !this.sequenceEdges.some(edge => edge.from === id || edge.to === id);
+    }
+
+    public removeContainer(id: string) {
+        const index = this.containers.findIndex(container => container.id === id);
+        if (index < 0) return;
+        this.containers.splice(index, 1)[0].dispose();
+        this.containers.forEach((container, i) => { container.index = i; });
+        this.removeSequenceEndpoints(id);
+        this.visualLinks = this.visualLinks.filter(link => link.kind !== 'stack' || link.source !== id);
+    }
+
+    private removeSequenceEndpoints(id: string) {
+        this.sequenceEdges = this.sequenceEdges.filter(edge => edge.from !== id && edge.to !== id);
     }
 
     public addContainer(nodeIndices: number[], name = 'Container',
@@ -891,21 +997,33 @@ export class Graph {
         }
     }
 
+    public mutedStackMembers(): Set<number> {
+        const stacked = new Map<number, boolean>();
+        for (const container of this.containers) {
+            for (const index of container.nodeIndices) {
+                if (!stacked.has(index)) stacked.set(index, container.muted);
+            }
+        }
+        return new Set([...stacked].filter(([, muted]) => muted).map(([index]) => index));
+    }
+
     public updateDepthFade(plane: WorkPlane, offset: number, enabled: boolean,
                            sigma = C.NODE_2D_FADE_SIGMA) {
         if (!Number.isFinite(sigma) || sigma <= 0 || !Number.isFinite(offset)) {
             throw new Error('Depth fade requires positive finite sigma and finite offset');
         }
         const axis = { xy: 'z', xz: 'y', yz: 'x' }[plane] as 'x' | 'y' | 'z';
+        const mutedMembers = this.mutedStackMembers();
+        const soloActive = hasSoloParts(this.nodes.filter(node => !mutedMembers.has(node.index)));
         for (const node of this.nodes) {
-            const muteOpacity = node.muted ? .42 : 1;
+            const mixOpacity = node.notes.length && (mutedMembers.has(node.index) || !partIsAudible(node, soloActive)) ? .42 : 1;
             if (!enabled) {
-                node.setOpacity(muteOpacity);
+                node.setOpacity(mixOpacity);
                 continue;
             }
             node.body.getWorldPosition(this.fadePosition);
             const distance = (this.fadePosition[axis] - offset) / sigma;
-            node.setOpacity(muteOpacity * Math.exp(-0.5 * distance * distance));
+            node.setOpacity(mixOpacity * Math.exp(-0.5 * distance * distance));
         }
     }
 
@@ -939,6 +1057,8 @@ export class Graph {
             container.nodeIndices = container.nodeIndices.filter(i => i !== index)
                 .map(i => i > index ? i - 1 : i);
         });
+        this.removeSequenceEndpoints(node.id);
+        this.visualLinks = this.visualLinks.filter(link => link.kind !== 'part' || link.source !== node.id);
         this.nodes.splice(index, 1);
         node.dispose();
         this.nodes.forEach((remaining, i) => {

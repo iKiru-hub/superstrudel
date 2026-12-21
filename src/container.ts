@@ -11,6 +11,8 @@ export class Container implements SelectableElement, LookableElement {
         new THREE.MeshBasicMaterial({ visible: false }));
     public location: number[] = [0, 0, 0];
     public index: number;
+    public cycles = 1;
+    public muted = false;
     public name: string;
     public nodeIndices: number[];
     public tightness: number;
@@ -140,6 +142,9 @@ export class Container implements SelectableElement, LookableElement {
         this.body.scale.set(Math.max(size.x, 1e-6), Math.max(size.y, 1e-6), Math.max(size.z, 1e-6));
         this.ensureLabel();
         this.sizeLabel();
+        const opacity = this.muted ? .42 : 1;
+        this.outline.material.transparent = this.muted;
+        this.outline.material.opacity = this.label!.material.opacity = opacity;
         // Place the title beyond the box's highest extent in camera-up direction.
         const up = camera ? new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize()
             : plane === 'xz' && view === '2d' ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);

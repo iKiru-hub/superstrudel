@@ -1249,7 +1249,7 @@ test('fast x + depth + quadrant input enters navigation and preserves key order 
     assert.equal(ux.codify().on, false);
     pending = ['o', 'l', 'j'].map(stroke);
     ux.codify(); ux.setUxState('node-visual');
-    assert.equal(ux.quadrantKeys.length, 0); // Completion never leaks queued cursor movement.
+    assert.equal(ux.queuedKeys.length, 0); // Completion never leaks queued cursor movement.
 });
 
 test('helpers grow from two axes to three and a single candidate waits for an explicit choice', async () => {
@@ -1455,4 +1455,179 @@ test('mute dimming multiplies depth fade in 2D and clears when unmuted', () => {
     part.muted = false;
     graph.updateDepthFade('xy', 0, false);
     assert.equal(part.notes[0].sprite.material.opacity, 1);
+});
+
+test('v then s selects and solos, with repeat ignored on a selected card', async () => {
+    const { UxController } = await import('../src/uxlib.ts');
+    let pending = [{ key: 'v' }, { key: 's' }];
+    const ux = Object.assign(Object.create(UxController.prototype), {
+        uxstate: 'base', mousePosition: null, mouse: { isPressed: false },
+        keyboard: { fetch: () => pending, getHistory: () => pending, addMarker() {} },
+    });
+    assert.deepEqual(ux.codify(), { on: true, arg1: 'ux', arg2: 'visual-solo' });
+    ux.setUxState('node-visual');
+    pending = [{ key: 's' }];
+    assert.deepEqual(ux.codify(), { on: true, arg1: 'visual', arg2: 'solo' });
+    pending = [{ key: 's', repeat: true }];
+    assert.equal(ux.codify().on, false);
+});
+
+test('solo dims excluded cards and removing the last solo restores their opacity', () => {
+    const graph = new Graph();
+    for (const x of [0, 20, 40]) graph.addNode([x, 0, 0]);
+    const [first, second, third] = graph.nodes;
+    for (const part of graph.nodes) part.addNote('s("sine")');
+    first.solo = second.solo = true;
+    graph.updateDepthFade('xy', 0, false);
+    const opacity = () => graph.nodes.map(node => node.notes[0].sprite.material.opacity);
+    assert.deepEqual(opacity(), [1, 1, .42]);
+    first.muted = true;
+    first.solo = second.solo = false;
+    graph.updateDepthFade('xy', 0, false);
+    assert.deepEqual(opacity(), [.42, 1, 1]);
+    assert.equal(third.solo, false);
+});
+
+test('undo restores the stack, its duration, and its arrow after ungrouping', async () => {
+    const { GraphHistory } = await import('../src/history.ts');
+    const graph = new Graph(new Scene());
+    graph.addNode([0, 0, 0], 'Drums');
+    graph.addNode([20, 0, 0], 'Lead');
+    graph.addContainer([0], 'Rhythm');
+    const container = graph.containers[0];
+    const edge = { id: 'arrow', from: container.id, to: graph.nodes[1].id };
+    graph.sequenceEdges.push(edge);
+    const history = new GraphHistory(graph);
+    container.cycles = 4;
+    container.muted = true;
+    history.record();
+    graph.removeContainer(container.id);
+    history.record();
+    assert.deepEqual(graph.sequenceEdges, []);
+    assert.equal(history.undo(), true);
+    assert.deepEqual(graph.sequenceEdges, [edge]);
+    assert.equal(graph.containers[0].cycles, 4);
+    assert.equal(graph.mutedStackMembers().has(0), true);
+    assert.equal(graph.canStack(1), false);
+    assert.equal(history.redo(), true);
+    assert.equal(graph.canStack(1), true);
+});
+
+test('canvas unlink and detach commands preserve the cursor and existing td and dd bindings', async () => {
+    const { UxController } = await import('../src/uxlib.ts');
+    function controller(state = 'base') {
+        const history = [];
+        const pending = [];
+        const ux = Object.assign(Object.create(UxController.prototype), {
+            uxstate: state, mode: 'mouse', mousePosition: null, mouse: { isPressed: false },
+            keyboard: { fetch: () => pending.splice(0), getHistory: () => history, addMarker() { history.push({ key: '_' }); } },
+        });
+        return { ux, press(key, repeat = false) {
+            const stroke = { key, repeat };
+            history.push(stroke);
+            pending.push(stroke);
+            return ux.codify();
+        } };
+    }
+    const input = controller();
+    assert.equal(input.press('d').on, false);
+    assert.deepEqual(input.press('c'), { on: true, arg1: 'ux', arg2: 'detach-stack-member' });
+    assert.deepEqual(input.press('<'), { on: true, arg1: 'ux', arg2: 'unlink-sequence' });
+    assert.equal(input.press('<', true).on, false);
+    assert.equal(input.ux.mode, 'mouse');
+    input.press('t');
+    assert.deepEqual(input.press('d'), { on: true, arg1: 'toggle', arg2: 'dim' });
+    const visual = controller('node-visual');
+    visual.press('d');
+    assert.deepEqual(visual.press('d'), { on: true, arg1: 'visual', arg2: 'delete-node' });
+});
+
+test('detaching members keeps their cards, removes an empty stack, and preserves unrelated arrows', async () => {
+    const { GraphHistory } = await import('../src/history.ts');
+    const graph = new Graph(new Scene());
+    for (const [index, title] of ['Drums', 'Bass', 'Lead', 'Ending'].entries()) {
+        graph.addNode([index * 30, 0, 0], title);
+    }
+    const [drums, bass, lead, ending] = graph.nodes;
+    graph.addContainer([drums.index, bass.index], 'Rhythm');
+    const stack = graph.containers[0];
+    graph.linkSequence(stack.id, lead.id);
+    graph.linkSequence(lead.id, ending.id);
+    const history = new GraphHistory(graph);
+
+    assert.equal(graph.removeStackMember(stack.id, bass.index), true);
+    assert.deepEqual(stack.nodeIndices, [drums.index]);
+    assert.deepEqual(graph.nodes[bass.index].body.position.toArray(), [30, 0, 0]);
+    assert.equal(graph.stackForPart(bass.index), undefined);
+    assert.equal(graph.sequenceEdges.length, 2);
+    history.record();
+
+    assert.equal(graph.unlinkSequence(stack.id)?.to, lead.id);
+    assert.deepEqual(graph.sequenceEdges.map(edge => edge.from), [lead.id]);
+    history.record();
+    assert.equal(history.undo(), true);
+    assert.equal(graph.removeStackMember(stack.id, drums.index), true);
+    assert.equal(graph.containers.length, 0);
+    assert.deepEqual(graph.sequenceEdges.map(edge => edge.from), [lead.id]);
+    assert.equal(graph.nodes.length, 4);
+    history.record();
+    assert.equal(history.undo(), true);
+    assert.deepEqual(graph.containers[0].nodeIndices, [drums.index]);
+    assert.equal(graph.sequenceEdges.length, 2);
+});
+
+test('visual links follow graph deletion and undo for parts, stacks, and visual objects', async () => {
+    const { GraphHistory } = await import('../src/history.ts');
+    const graph = new Graph(new Scene());
+    graph.addNode([0, 0, 0], 'Drums');
+    graph.addNode([30, 0, 0], 'Bass');
+    graph.addContainer([0, 1], 'Rhythm');
+    const [part] = graph.nodes;
+    const [stack] = graph.containers;
+    const visual = graph.addVisual([60, 0, 0], '#818aff');
+    const partLink = graph.addVisualLink({ kind: 'part', source: part.id }, visual.id);
+    const stackLink = graph.addVisualLink({ kind: 'stack', source: stack.id }, visual.id);
+    assert.ok(partLink && stackLink);
+    assert.equal(graph.addVisualLink({ kind: 'part', source: part.id }, visual.id), undefined);
+    const history = new GraphHistory(graph);
+
+    graph.selectNode(part.index);
+    graph.deleteNode([0, 0, 0]);
+    assert.deepEqual(graph.visualLinks, [stackLink]);
+    history.record();
+    graph.removeContainer(stack.id);
+    assert.deepEqual(graph.visualLinks, []);
+    history.record();
+    assert.equal(history.undo(), true);
+    assert.equal(history.undo(), true);
+    assert.deepEqual(graph.visualLinks, [partLink, stackLink]);
+    graph.deleteVisual(visual.id);
+    assert.deepEqual(graph.visualLinks, []);
+    history.record();
+    assert.equal(history.undo(), true);
+    assert.deepEqual(graph.visualObjects, [visual]);
+    assert.deepEqual(graph.visualLinks, [partLink, stackLink]);
+});
+
+test('visual selection preserves fast vdd and treats a held d as a single press', async () => {
+    const { UxController } = await import('../src/uxlib.ts');
+    const history = [];
+    const pending = [];
+    const ux = Object.assign(Object.create(UxController.prototype), {
+        uxstate: 'base', mousePosition: null, mouse: { isPressed: false },
+        keyboard: { fetch: () => pending.splice(0), getHistory: () => history, addMarker() { history.push({ key: '_' }); } },
+    });
+    function type(...keys) {
+        for (const key of keys) {
+            const stroke = typeof key === 'string' ? { key } : key;
+            history.push(stroke);
+            pending.push(stroke);
+        }
+        return ux.codify();
+    }
+    assert.deepEqual(type('v', 'd', 'd'), { on: true, arg1: 'ux', arg2: 'visual' });
+    ux.setUxState('visual-object');
+    assert.deepEqual(ux.codify(), { on: true, arg1: 'visual-object', arg2: 'delete' });
+    assert.equal(type('d', { key: 'd', repeat: true }).on, false);
+    assert.deepEqual(type('q'), { on: true, arg1: 'visual-object', arg2: 'quit' });
 });

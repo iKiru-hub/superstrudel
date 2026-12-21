@@ -5,7 +5,7 @@ import { visualDirectives, visualModes, visualNames } from './visual-directives.
 import type { VisualMode } from './visual-directives.js';
 
 type Rect = { x: number; y: number; width: number; height: number };
-type Series = { id: string; color: string };
+type Series = { id: string; color: string; traceColor?: string };
 const wave = new Float32Array(4096);
 const fft = new Float32Array(2048);
 const lowHz = 30;
@@ -31,15 +31,23 @@ function pitch(event: MusicEvent) {
 function punchcard(ctx: CanvasRenderingContext2D, plot: Rect, events: MusicEvent[], colors: Map<string, string>, now: number) {
     const left = now - 3.2;
     for (const event of events) {
-        const color = colors.get(event.id);
-        if (!color || event.time > now + .8 || event.time + event.duration < left) continue;
+        const fallback = colors.get(event.id);
+        if (!fallback || event.time > now + .8 || event.time + event.duration < left) continue;
         const midi = pitch(event);
         // Unpitched sounds have their own row. Pitched sounds share the same C2–C6 scale.
         const lane = midi === undefined ? .96 : .9 * (1 - Math.max(0, Math.min(1, (midi - 36) / 48)));
-        ctx.globalAlpha = event.time > now ? .35 : 1;
-        ctx.fillStyle = color;
-        ctx.fillRect(plot.x + (event.time - left) * plot.width / 4, plot.y + lane * (plot.height - 4),
-            Math.max(2, event.duration * plot.width / 4), 4);
+        const height = 5;
+        const x = plot.x + (event.time - left) * plot.width / 4;
+        const y = plot.y + lane * (plot.height - height);
+        const width = Math.max(2, event.duration * plot.width / 4 - .75);
+        const future = event.time > now;
+        ctx.fillStyle = ctx.strokeStyle = fallback;
+        if (event.color) ctx.fillStyle = ctx.strokeStyle = event.color;
+        ctx.globalAlpha = future ? .13 : .25;
+        ctx.fillRect(x, y, width, height);
+        ctx.globalAlpha = future ? .55 : 1;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + .5, y + .5, width - 1, height - 1);
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette.accent;
@@ -111,6 +119,7 @@ function drawPlot(ctx: CanvasRenderingContext2D, area: Rect, mode: VisualMode, s
         for (const part of series) {
             const analyser = transport.analyserFor(part.id);
             ctx.fillStyle = ctx.strokeStyle = part.color;
+            if (part.traceColor) ctx.fillStyle = ctx.strokeStyle = part.traceColor;
             ctx.globalAlpha = series.length > 1 ? .65 : 1;
             if (mode === 'waveform') waveform(ctx, plot, analyser);
             else if (analyser) spectrum(ctx, plot, analyser);
@@ -124,12 +133,18 @@ export class PartVisuals {
     private directives = new WeakMap<Part, { text: string; result: ReturnType<typeof visualDirectives> }>();
     private lastFrame = 0;
 
-    update(parts: Part[], transport: Transport, timestamp: number, draft?: { id: string; text: string }, dock?: HTMLCanvasElement) {
+    update(parts: Part[], transport: Transport, timestamp: number, draft?: { id: string; text: string }, dock?: HTMLCanvasElement, visualInputs?: ReadonlySet<string>) {
         if (timestamp - this.lastFrame < 1000 / 24) return;
         this.lastFrame = timestamp;
         const groups = new Map(visualModes.map(mode => [mode, [] as Series[]]));
         const all: Series[] = [];
-        const analyse = new Set<string>();
+        const analyse = new Set(visualInputs);
+        const latestEvents = new Map<string, MusicEvent>();
+        const now = transport.time;
+        for (const event of transport.events) {
+            if (event.time > now || event.time < (latestEvents.get(event.id)?.time ?? -Infinity)) continue;
+            latestEvents.set(event.id, event);
+        }
         for (const part of parts) {
             const text = part.id === draft?.id ? draft.text : part.notes[0]?.content;
             if (text === undefined) continue;
@@ -141,7 +156,7 @@ export class PartVisuals {
             const { global } = cached.result;
             const legacy = text === part.notes[0]?.content && !global.size && part.partDisplay !== 'code' ? part.partDisplay : undefined;
             const inline = cached.result.inline ?? legacy;
-            const series = { id: part.id, color: partTint(part.savedColor) };
+            const series = { id: part.id, color: partTint(part.savedColor), traceColor: latestEvents.get(part.id)?.color };
             all.push(series);
             for (const mode of global) groups.get(mode)!.push(series);
             if (dock && [...global].some(usesAudio)) analyse.add(part.id);

@@ -1,10 +1,10 @@
 import type { Graph } from './graphing.js';
 import type { GraphJson } from './graph-json.js';
 
-type Collection = 'nodes' | 'edges' | 'containers';
-type Element = GraphJson['nodes'][number] | GraphJson['edges'][number] | NonNullable<GraphJson['containers']>[number];
+type Collection = 'nodes' | 'edges' | 'containers' | 'sequenceEdges' | 'visualObjects' | 'visualLinks';
+type Element = NonNullable<GraphJson[Collection]>[number];
 type Change = { collection: Collection; id: string; before?: Element; after?: Element; beforeIndex: number; afterIndex: number };
-const collections: Collection[] = ['nodes', 'edges', 'containers'];
+const collections: Collection[] = ['nodes', 'edges', 'containers', 'sequenceEdges', 'visualObjects', 'visualLinks'];
 
 // Track document data; selection, looks and cycle queues are navigation state.
 function content(element: Element) {

@@ -714,15 +714,22 @@ export class UxController {
     public mode: 'keyboard' | 'mouse' = 'mouse';
 
     public readonly grid = new GridHelper();
-    private quadrantKeys: Keystroke[] = [];
+    private queuedKeys: Keystroke[] = [];
     public gridscale: GridScale = 'fit';
 
     constructor(scene: THREE.Scene, canvas: HTMLCanvasElement) {
         this.scene = scene;
         this.mouse = new MouseTracker(canvas);
         this.keyboard = new KeyReceiver(canvas);
+        canvas.addEventListener('pointermove', this.onPointerMove);
         this.scene.add(this.grid.body);
     }
+
+    private onPointerMove = (event: PointerEvent) => {
+        if (this.uxstate !== 'quadrant' && (event.movementX !== 0 || event.movementY !== 0)) {
+            this.mode = 'mouse';
+        }
+    };
 
     public setPlane(name: WorkPlane, offset = 0) {
         this.mouse.setPlane(name, offset);
@@ -822,8 +829,8 @@ export class UxController {
         // keyboard commands
         // Consume keydown events once, including the browser's held-key repeats.
         // History stays intact for the overlay and later sequence parsing.
-        const strokes = [...(this.quadrantKeys ?? []), ...this.keyboard.fetch()];
-        this.quadrantKeys = [];
+        const strokes = [...(this.queuedKeys ?? []), ...this.keyboard.fetch()];
+        this.queuedKeys = [];
         const hist = this.keyboard.getHistory();
         const stroke = strokes.at(-1);
         // if (hist.length > 2) {
@@ -835,7 +842,7 @@ export class UxController {
             const index = strokes.findIndex(key => !key.ctrl && !key.meta && !key.alt && !key.repeat &&
                 ['h', 'l', 'j', 'k', 'o', 'b', 'q'].includes(key.key));
             if (index >= 0) {
-                this.quadrantKeys = strokes.slice(index + 1);
+                this.queuedKeys = strokes.slice(index + 1);
                 this.keyboard.addMarker();
                 return { on: true, arg1: 'quadrant', arg2: strokes[index].key };
             }
@@ -848,30 +855,76 @@ export class UxController {
             if (res.on) { return res; }
         }
 
+        // Arrangement commands read whichever cursor was already in use.
+        const prefix = hist.at(-2);
+        if (stroke && !stroke.ctrl && !stroke.alt && !stroke.meta) {
+            if (stroke.key === ']' || stroke.key === '[') {
+                this.keyboard.addMarker();
+                return { on: !stroke.repeat, arg1: 'ux', arg2: stroke.key === ']' ? 'link-visual' : 'unlink-visual' };
+            }
+            const visualAction = stroke.key === 'v' && prefix?.key === 'a' ? 'add-visual'
+                : stroke.key === 'v' && prefix?.key === 'e' ? 'edit-visual' : undefined;
+            if (visualAction && !prefix?.ctrl && !prefix?.meta && !prefix?.alt) {
+                this.keyboard.addMarker();
+                return { on: !stroke.repeat, arg1: 'ux', arg2: visualAction };
+            }
+            if (stroke.key === '>' || stroke.key === '<') {
+                this.keyboard.addMarker();
+                return { on: !stroke.repeat, arg1: 'ux', arg2: stroke.key === '>' ? 'link-sequence' : 'unlink-sequence' };
+            }
+            if (stroke.key === 'c' && prefix?.key === 'd' && !prefix.ctrl && !prefix.alt && !prefix.meta) {
+                this.keyboard.addMarker();
+                return { on: !stroke.repeat, arg1: 'ux', arg2: 'detach-stack-member' };
+            }
+            // Keep the delete prefix in mouse mode until the command is known.
+            if (stroke.key === 'd' && prefix?.key !== 'd' && prefix?.key !== 't') return { on: false, arg1: '', arg2: '' };
+        }
+
+        // Keep v and its delete keys in order if they reach the same frame.
+        const plain = (key?: Keystroke) => key && !key.ctrl && !key.meta && !key.alt && !key.repeat;
+        const typed = strokes.filter(key => key.key !== '_');
+        if (this.uxstate === 'base' && typed.length > 1 && typed[0].key === 'v' &&
+            typed.slice(1).every(key => key.key === 'd') && typed.every(plain)) {
+            this.queuedKeys = typed.slice(1);
+            return { on: true, arg1: 'ux', arg2: 'visual' };
+        }
+        if (this.uxstate === 'visual-object' && plain(stroke)) {
+            const command = stroke?.key === 'q' ? 'quit' : stroke?.key === 'i' ? 'edit'
+                : plain(prefix) && prefix?.key === 'e' && stroke?.key === 'e' ? 'link'
+                : plain(prefix) && prefix?.key === 'd' && stroke?.key === 'e' ? 'unlink'
+                : plain(prefix) && prefix?.key === 'd' && stroke?.key === 'd' ? 'delete' : undefined;
+            if (command) {
+                this.keyboard.addMarker();
+                return { on: true, arg1: 'visual-object', arg2: command };
+            }
+        }
+
         // Preserve x + following keys when several keydowns arrive in one frame.
         if (this.uxstate === 'base') {
             const index = strokes.findIndex(key => key.key === 'x' && !key.ctrl && !key.meta && !key.alt && !key.repeat);
             if (index >= 0) {
-                this.quadrantKeys = strokes.slice(index + 1);
+                this.queuedKeys = strokes.slice(index + 1);
                 this.keyboard.addMarker();
                 return { on: true, arg1: 'ux', arg2: 'quadrant' };
             }
         }
 
-        // A fast v then m can arrive between two frames. Select and mute in one command.
-        const plain = (key?: Keystroke) => key && !key.ctrl && !key.meta && !key.alt && !key.repeat;
+        // A fast visual mixer shortcut can arrive between frames. Select and toggle in one command.
         const previous = strokes.at(-2);
-        if (this.uxstate === 'base' && previous?.key === 'v' && stroke?.key === 'm' && plain(previous) && plain(stroke)) {
+        if (this.uxstate === 'base' && previous?.key === 'v' && (stroke?.key === 'm' || stroke?.key === 's') &&
+            plain(previous) && plain(stroke)) {
             this.keyboard.addMarker();
-            return { on: true, arg1: 'ux', arg2: 'visual-mute' };
+            return { on: true, arg1: 'ux', arg2: stroke.key === 'm' ? 'visual-mute' : 'visual-solo' };
         }
 
         // other commands
         if (stroke && !stroke.ctrl && !stroke.alt && !stroke.meta &&
            hist.length > 0) {
-            this.mode = 'keyboard';
             const lastkey = hist[hist.length-1].key;
             const last2keys = (hist.at(-2)?.key ?? '')+lastkey;
+            if (lastkey !== 'v' && ((lastkey !== 'a' && lastkey !== 'e') || UXKEYS[last2keys] || VISUALKEYS[last2keys])) {
+                this.mode = 'keyboard';
+            }
 
             if (TOGGLEKEYS[last2keys]) {  // composite toggle tommand
                 this.keyboard.addMarker();
@@ -884,7 +937,7 @@ export class UxController {
                 (this.uxstate === 'node-visual' || this.uxstate === 'graph-visual'))) {
                 // single ux command
                 this.keyboard.addMarker();
-                if (lastkey === 'g' && stroke.repeat) return { on: false, arg1: '', arg2: '' };
+                if ((lastkey === 'g' || lastkey === 'v') && stroke.repeat) return { on: false, arg1: '', arg2: '' };
                 return { on: true, arg1: 'ux', arg2: UXKEYS[lastkey] };
             } else if (ROTATEKEYS[lastkey] && this.view === '3d') {
                 this.keyboard.addMarker();
@@ -894,9 +947,9 @@ export class UxController {
                 if (VISUALKEYS[last2keys]) {
                     this.keyboard.addMarker();
                     return { on: true, arg1: 'visual', arg2: VISUALKEYS[last2keys] };
-                } else if (lastkey === 'm' && this.uxstate === 'node-visual') {
+                } else if ((lastkey === 'm' || lastkey === 's') && this.uxstate === 'node-visual') {
                     this.keyboard.addMarker();
-                    return { on: !stroke.repeat, arg1: 'visual', arg2: 'mute' };
+                    return { on: !stroke.repeat, arg1: 'visual', arg2: lastkey === 'm' ? 'mute' : 'solo' };
                 } else if (VISUALKEYS[lastkey]) {
                     this.keyboard.addMarker();
                     return { on: true, arg1: 'visual', arg2: VISUALKEYS[lastkey] };
@@ -944,7 +997,7 @@ export class UxController {
     }
     public setMouse() { this.mode = 'mouse'; }
     public setUxState(state: T.Uxstate) {
-        if (this.uxstate === 'quadrant' && state !== 'quadrant') this.quadrantKeys = [];
+        if (this.uxstate === 'quadrant' && state !== 'quadrant') this.queuedKeys = [];
         this.uxstate = state;
     }
 }

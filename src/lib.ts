@@ -1,3 +1,7 @@
+import { VisualScene } from './visual-scene.js';
+import type { VisualClock } from './visual-scene.js';
+import type { VisualObjectData, VisualSource } from './visual-model.js';
+import { SequenceOverlay } from './sequence-overlay.js';
 import { palette } from './themes.js';
 import { mediaUrl } from './media.js';
 import { QuadrantNavigator } from './quadrant.js';
@@ -107,14 +111,27 @@ export class Environment {
     public graph: G.Graph = new G.Graph();
     private history = new GraphHistory(this.graph);
     private historyDirty = false;
+    private sequenceStart?: string;
+    public readonly visualScene = new VisualScene();
+    public visualFocus?: string;
+    private selectedVisual?: string;
+    private selectedVisualLink?: string;
+    private readonly selectedVisualStacks = new Set<string>();
+    private pendingVisualLink?: { input: VisualSource; remove: boolean };
+    private grabbedVisual?: { id: string; start: VisualObjectData['position']; offset: THREE.Vector3 };
+    public onAddVisual?: () => void;
+    public onEditVisual?: (id: string) => void;
+    public onEditVisualLink?: (id: string) => void;
+    public onSequenceLinkMessage?: (message: string, error?: boolean) => void;
     public onAddPart?: () => void;
     public onEditPart?: (node: G.Node) => void;
-    public onMutePart?: (node: G.Node) => void;
+    public onTogglePartMix?: (node: G.Node, key: 'muted' | 'solo') => void;
     public onSaveProject?: () => void;
     public onOpenProject?: () => void;
     private editorOpen = false;
     public readonly AddNodeWidget = new W.AddNodeWidget(360, 90);
     public readonly AddNoteWidget = new W.AddNoteWidget(360, 360);
+    private readonly sequenceOverlay = new SequenceOverlay();
     public readonly AddContainerWidget = new W.AddContainerWidget(360, 90);
     public readonly AddFaceWidget = new W.AddFaceWidget(420, 440);
     public readonly AddMediaWidget = new W.AddMediaWidget(360, 90);
@@ -271,6 +288,10 @@ export class Environment {
     }
 
     public replaceGraph(data: unknown) {
+        this.sequenceStart = undefined;
+        this.pendingVisualLink = undefined;
+        this.grabbedVisual = undefined;
+        this.visualFocus = undefined;
         this.graph.load(data);
         this.deselect();
         this.history.clear();
@@ -280,6 +301,14 @@ export class Environment {
     public recordEdit() { this.history.record(); }
 
     public setEditorOpen(open: boolean) {
+        if (open) {
+            this.sequenceStart = undefined;
+            this.pendingVisualLink = undefined;
+            if (this.grabbedVisual) {
+                this.grabbedVisual = undefined;
+                this.recordEdit();
+            }
+        }
         this.editorOpen = open;
         this.ux.keyboard.clear();
         this.controls2d.enabled = !open && this.view === '2d';
@@ -354,20 +383,222 @@ export class Environment {
         return visible.find(node => node.activeBody === hit.object || node.activeBody === hit.object.parent);
     }
 
+    public spawnVisual(atCursor = false) {
+        const camera = this.view === '2d' ? this.camera2d : this.camera3d;
+        const controls = this.view === '2d' ? this.controls2d : this.controls3d;
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+        const position = controls.target.clone();
+        if (atCursor && this.ux.mousePosition) position.fromArray(this.ux.mousePosition);
+        else position.addScaledVector(right, Math.min(42, this.camera2d.right / this.camera2d.zoom * .52));
+        while (this.graph.visualObjects.some(visual => this.labelPosition.fromArray(visual.position).distanceTo(position) < 10)
+            || this.graph.nodes.some(node => node.body.position.distanceTo(position) < 10)) {
+            position.addScaledVector(right, 23);
+        }
+        return this.graph.addVisual(position.toArray(), palette.accent);
+    }
+
+    private visualAt(camera: THREE.Camera, pointer: { x: number; y: number } | null) {
+        const point = pointer ? new THREE.Vector2(pointer.x, pointer.y) : this.ux.mousePosition
+            ? new THREE.Vector3(...this.ux.mousePosition).project(camera) : undefined;
+        if (!point) return;
+        this.nodeRaycaster.setFromCamera(new THREE.Vector2(point.x, point.y), camera);
+        const ray = this.nodeRaycaster.ray;
+        let closest: VisualObjectData | undefined;
+        let distance = Infinity;
+        for (const visual of this.graph.visualObjects) {
+            const center = new THREE.Vector3(...visual.position);
+            if (Math.abs(center.clone().project(camera).z) > 1) continue;
+            const score = ray.distanceSqToPoint(center) / (visual.size * .53) ** 2;
+            if (score < 1 && score < distance) {
+                distance = score;
+                closest = visual;
+            }
+        }
+        return closest;
+    }
+
+    public pickVisual(event: MouseEvent) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const pointer = { x: (event.clientX - rect.left) / rect.width * 2 - 1,
+            y: 1 - (event.clientY - rect.top) / rect.height * 2 };
+        return this.visualAt(this.view === '2d' ? this.camera2d : this.camera3d, pointer);
+    }
+
+    public cancelVisualAction(): boolean {
+        if (this.grabbedVisual) {
+            const visual = this.graph.visualObjects.find(item => item.id === this.grabbedVisual?.id);
+            if (visual) visual.position = this.grabbedVisual.start;
+            this.grabbedVisual = undefined;
+            return true;
+        }
+        if (!this.pendingVisualLink) return false;
+        this.pendingVisualLink = undefined;
+        this.onSequenceLinkMessage?.('Visual link cancelled.');
+        return true;
+    }
+
+    private changeVisualLinkAtCursor(camera: THREE.Camera, mouseMode: boolean, remove: boolean) {
+        const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+        const key = remove ? '[' : ']';
+        const pending = this.pendingVisualLink;
+        if (pending?.remove === remove && this.graph.visualSource(pending.input)) {
+            const target = this.visualAt(camera, pointer);
+            if (!target) {
+                this.onSequenceLinkMessage?.(`Point at a visual and press ${key}.`, true);
+                return;
+            }
+            this.pendingVisualLink = undefined;
+            if (remove) {
+                const removed = this.graph.removeVisualLink(pending.input, target.id);
+                this.onSequenceLinkMessage?.(removed ? `Removed the link to ${target.name}.` : `No link to ${target.name}.`, !removed);
+            } else {
+                const link = this.graph.addVisualLink(pending.input, target.id);
+                this.onSequenceLinkMessage?.(link ? `Linked to ${target.name}.` : 'That input is already linked.');
+            }
+            return;
+        }
+        this.pendingVisualLink = undefined;
+        const part = this.partAtArrangementCursor(camera, pointer);
+        const stack = part ? undefined : this.sequenceTarget(camera, mouseMode);
+        if (part?.notes.length) this.pendingVisualLink = { input: { source: part.id, kind: 'part' }, remove };
+        else if (stack && 'nodeIndices' in stack) this.pendingVisualLink = { input: { source: stack.id, kind: 'stack' }, remove };
+        if (this.pendingVisualLink) {
+            const source = this.graph.visualSource(this.pendingVisualLink.input);
+            const action = remove ? 'to remove the link' : 'to link it';
+            this.onSequenceLinkMessage?.(`From ${source?.name}. Press ${key} over the visual ${action}. Esc cancels.`);
+        } else this.onSequenceLinkMessage?.(`Point at a part or an open area inside a stack and press ${key}.`, true);
+    }
+
+    private grabVisual(camera: THREE.Camera, mouseMode: boolean): boolean {
+        if (this.grabbedVisual) {
+            this.grabbedVisual = undefined;
+            return true;
+        }
+        const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+        if (!this.ux.mousePosition || this.partAtArrangementCursor(camera, pointer)) return false;
+        const visual = this.visualAt(camera, pointer);
+        if (!visual) return false;
+        const start = [...visual.position] as VisualObjectData['position'];
+        const offset = new THREE.Vector3(...start).sub(new THREE.Vector3(...this.ux.mousePosition));
+        this.grabbedVisual = { id: visual.id, start, offset };
+        return true;
+    }
+
+    public cancelSequenceLink(): boolean {
+        if (!this.sequenceStart) return false;
+        this.sequenceStart = undefined;
+        this.onSequenceLinkMessage?.('Sequence link cancelled.');
+        return true;
+    }
+
+    private partAtArrangementCursor(camera: THREE.Camera, pointer: { x: number; y: number } | null) {
+        if (pointer) return this.pickPartAt(pointer, camera);
+        if (!this.ux.mousePosition) return;
+        const point = new THREE.Vector3(...this.ux.mousePosition);
+        const box = new THREE.Box3();
+        return this.graph.nodes.find(candidate => candidate.activeBody.visible &&
+            candidate.getBounds(box, camera).expandByScalar(1).containsPoint(point));
+    }
+
+    private sequenceTarget(camera: THREE.Camera, mouseMode: boolean) {
+        const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+        const node = this.partAtArrangementCursor(camera, pointer);
+        if (node) {
+            const stack = this.graph.stackForPart(node.index);
+            if (stack) return stack;
+            if (node.notes.length) return node;
+        }
+        const stacks = this.graph.containers.filter(container => container.body.visible);
+        if (!pointer) {
+            if (!this.ux.mousePosition) return;
+            const point = new THREE.Vector3(...this.ux.mousePosition);
+            return stacks.find(container => container.bounds.containsPoint(point));
+        }
+        this.nodeRaycaster.setFromCamera(this.hoverMouse.set(pointer.x, pointer.y), camera);
+        const ray = this.nodeRaycaster.ray;
+        const intersection = new THREE.Vector3();
+        let best: G.Container | undefined;
+        let distance = Infinity;
+        for (const stack of stacks) {
+            if (!ray.intersectBox(stack.bounds, intersection)) continue;
+            const candidateDistance = intersection.distanceToSquared(ray.origin);
+            if (candidateDistance < distance) {
+                best = stack;
+                distance = candidateDistance;
+            }
+        }
+        return best;
+    }
+
+    private linkSequenceAtCursor(camera: THREE.Camera, mouseMode: boolean) {
+        const target = this.sequenceTarget(camera, mouseMode);
+        if (!target) {
+            this.onSequenceLinkMessage?.('Move the cursor over a part or stack and press >.', true);
+            return;
+        }
+        if (!this.sequenceStart) {
+            if (this.graph.sequenceEdges.some(edge => edge.from === target.id)) {
+                this.onSequenceLinkMessage?.('This step already has an outgoing arrow. Start from the end of the sequence.', true);
+                return;
+            }
+            this.sequenceStart = target.id;
+            this.onSequenceLinkMessage?.(`From ${target.name}. Move to the next step and press > · Esc cancels.`);
+            return;
+        }
+        const problem = this.graph.linkSequence(this.sequenceStart, target.id);
+        if (problem) {
+            this.onSequenceLinkMessage?.(problem, true);
+            return;
+        }
+        this.sequenceStart = undefined;
+        this.onSequenceLinkMessage?.(`Linked to ${target.name}.`);
+    }
+
+    private unlinkSequenceAtCursor(camera: THREE.Camera, mouseMode: boolean) {
+        const source = this.sequenceTarget(camera, mouseMode);
+        if (!source || !this.graph.unlinkSequence(source.id)) {
+            this.onSequenceLinkMessage?.('Point at the start of a sequence arrow and press <.', true);
+            return;
+        }
+        this.sequenceStart = undefined;
+        this.onSequenceLinkMessage?.(`Removed the outgoing arrow from ${source.name}.`);
+    }
+
+    private detachStackMemberAtCursor(camera: THREE.Camera, mouseMode: boolean) {
+        const node = this.partAtArrangementCursor(camera, mouseMode ? this.ux.mouse.get2DPosition() : null);
+        const stack = node && this.graph.stackForPart(node.index);
+        if (!node || !stack) {
+            this.onSequenceLinkMessage?.('Point at a card inside a stack and press d c.', true);
+            return;
+        }
+        this.graph.removeStackMember(stack.id, node.index);
+        this.sequenceStart = undefined;
+        this.onSequenceLinkMessage?.(`Removed ${node.name} from ${stack.name}.`);
+    }
+
     public undo(): boolean {
         if (this.isWidgetOpen) return false;
         if (this.graph.isGrabbed) this.graph.grab(null);
+        this.grabbedVisual = undefined;
         this.history.record();
         const changed = this.history.undo();
-        if (changed) this.ux.setUxState('base');
+        if (changed) {
+            this.sequenceStart = undefined;
+            if (this.selectedVisual || this.selectedVisualLink || this.selectedVisualStacks?.size) this.deselect();
+            else this.ux.setUxState('base');
+        }
         return changed;
     }
 
     public redo(): boolean {
-        if (this.isWidgetOpen || this.graph.isGrabbed) return false;
+        if (this.isWidgetOpen || this.graph.isGrabbed || this.grabbedVisual) return false;
         this.history.record();
         const changed = this.history.redo();
-        if (changed) this.ux.setUxState('base');
+        if (changed) {
+            this.sequenceStart = undefined;
+            if (this.selectedVisual || this.selectedVisualLink || this.selectedVisualStacks?.size) this.deselect();
+            else this.ux.setUxState('base');
+        }
         return changed;
     }
 
@@ -409,6 +640,7 @@ export class Environment {
         if (this.isWidgetOpen || !this.graph.isMultiSelected) return;
         // The dialog submits later: preserve the members independently of selection.
         const members = [...this.graph.state.selected];
+        if (!members.every(index => this.graph.canStack(index))) return;
         this.controls2d.enabled = this.controls3d.enabled = false;
         this.ux.keyboard.fetch();
         this.AddContainerWidget.open('', (name) => {
@@ -686,13 +918,91 @@ export class Environment {
         this.controls3d.enabled = !active && this.view === '3d';
     }
 
+    public deleteVisual(id: string) {
+        if (this.grabbedVisual?.id === id) this.grabbedVisual = undefined;
+        this.graph.deleteVisual(id);
+        if (this.selectedVisual === id) this.deselect();
+    }
+
+    private refreshCanvasSelection() {
+        const count = this.graph.state.selected.length + this.selectedVisualStacks.size;
+        const state = count > 1 || this.selectedVisualStacks.size ? 'graph-visual' : count ? 'node-visual' : 'base';
+        this.graph.setUxState(state);
+        this.ux.setUxState(this.selectedVisual || this.selectedVisualLink ? 'visual-object' : state);
+    }
+
+    private selectAtCursor(camera: THREE.Camera, mouseMode: boolean) {
+        const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+        const part = this.partAtArrangementCursor(camera, pointer);
+        const previousLink = this.selectedVisualLink;
+        this.selectedVisualLink = undefined;
+        if (part) {
+            if (this.graph.state.selected.includes(part.index)) this.graph.deselectNode(part.index);
+            else this.graph.selectNode(part.index);
+        } else {
+            const visual = this.visualAt(camera, pointer);
+            if (visual) this.selectedVisual = this.selectedVisual === visual.id ? undefined : visual.id;
+            else {
+                const cursor = pointer ?? (this.ux.mousePosition
+                    ? new THREE.Vector3(...this.ux.mousePosition).project(camera) : undefined);
+                const canvas = this.renderer.domElement;
+                const link = cursor && this.visualScene.pickLink(cursor, camera, canvas.clientWidth, canvas.clientHeight);
+                if (link) {
+                    this.deselect();
+                    if (link !== previousLink) this.selectedVisualLink = link;
+                } else {
+                    const stack = this.sequenceTarget(camera, mouseMode);
+                    if (stack && 'nodeIndices' in stack) {
+                        if (this.selectedVisualStacks.delete(stack.id)) stack.pushState('base');
+                        else {
+                            this.selectedVisualStacks.add(stack.id);
+                            stack.pushState('selected');
+                        }
+                    }
+                }
+            }
+        }
+        this.refreshCanvasSelection();
+    }
+
+    private changeSelectedVisualLinks(remove: boolean) {
+        const target = this.selectedVisual;
+        if (!target) return;
+        const inputs: VisualSource[] = [];
+        for (const index of this.graph.state.selected) {
+            const node = this.graph.nodes[index];
+            if (node?.notes.length) inputs.push({ kind: 'part', source: node.id });
+        }
+        for (const id of this.selectedVisualStacks) {
+            if (this.graph.visualSource({ kind: 'stack', source: id })) inputs.push({ kind: 'stack', source: id });
+        }
+        if (!inputs.length) {
+            this.onSequenceLinkMessage?.('Use v to select the parts or stacks you want to connect.', true);
+            return;
+        }
+        let changed = 0;
+        for (const input of inputs) {
+            if (remove ? this.graph.removeVisualLink(input, target) : this.graph.addVisualLink(input, target)) changed++;
+        }
+        if (changed) {
+            const name = this.graph.visualObjects.find(visual => visual.id === target)?.name;
+            this.onSequenceLinkMessage?.(`${remove ? 'Removed' : 'Added'} ${changed} input ${changed === 1 ? 'link' : 'links'} ${remove ? 'from' : 'to'} ${name}.`);
+        } else this.onSequenceLinkMessage?.(remove ? 'The selected sources have no links to this visual.' : 'The selected sources are already linked.');
+    }
+
     public deselect() {
+        this.selectedVisual = undefined;
+        this.selectedVisualLink = undefined;
+        for (const stack of this.graph.containers) {
+            if (this.selectedVisualStacks?.has(stack.id)) stack.pushState('base');
+        }
+        this.selectedVisualStacks?.clear();
         this.graph.setUxState('base');
         this.ux.setUxState('base');
         this.graph.deselectAll();
     }
 
-    call() {
+    call(activeSequenceSteps?: ReadonlySet<string>, visualClock?: VisualClock, time = 0) {
         // this.command = this.ux.track(this.input);
         if (this.command === "toggle-view") {
             this.setView(this.view === '3d' ? '2d' : '3d');
@@ -748,7 +1058,20 @@ export class Environment {
                 }
             } else if (code.arg1 === 'ux') {
 
-                if (code.arg2 === 'yank-node') {
+                if (code.arg2 === 'add-visual') {
+                    this.onAddVisual?.();
+                } else if (code.arg2 === 'edit-visual') {
+                    const visual = this.visualAt(camera, mouseMode ? this.ux.mouse.get2DPosition() : null);
+                    if (visual) this.onEditVisual?.(visual.id);
+                } else if (code.arg2 === 'link-visual' || code.arg2 === 'unlink-visual') {
+                    this.changeVisualLinkAtCursor(camera, mouseMode, code.arg2 === 'unlink-visual');
+                } else if (code.arg2 === 'link-sequence') {
+                    if (!this.graph.isGrabbed) this.linkSequenceAtCursor(camera, mouseMode);
+                } else if (code.arg2 === 'unlink-sequence') {
+                    if (!this.graph.isGrabbed) this.unlinkSequenceAtCursor(camera, mouseMode);
+                } else if (code.arg2 === 'detach-stack-member') {
+                    if (!this.graph.isGrabbed) this.detachStackMemberAtCursor(camera, mouseMode);
+                } else if (code.arg2 === 'yank-node') {
                     this.graph.yankNode(this.ux.mousePosition);
                 } else if (code.arg2 === 'paste-node') {
                     const body = this.graph.pasteNode(this.ux.mousePosition);
@@ -760,7 +1083,7 @@ export class Environment {
                 } else if (code.arg2 === 'redo') {
                     this.redo();
                 } else if (code.arg2 === 'grab') {
-                    this.graph.grab(this.ux.mousePosition);
+                    if (this.graph.isGrabbed || !this.grabVisual(camera, mouseMode)) this.graph.grab(this.ux.mousePosition);
                 } else if (code.arg2 === 'save') {
                     this.onSaveProject?.();
                 } else if (code.arg2 === 'load') {
@@ -776,45 +1099,36 @@ export class Environment {
                 } else if (code.arg2 === 'container') {
                     this.ux.setMouse();
 
-                } else if (code.arg2 === 'visual' || code.arg2 === 'visual-mute') {
-                    switch(this.graph.uxstate) {
-                        case 'base': {
-                            const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
-                            const result = this.graph.checkPosition(this.ux.mousePosition);
-                            const node = (pointer && this.pickPartAt(pointer, camera)) ||
-                                (result?.kind === 'node' ? this.graph.nodes[result.index] : undefined);
-                            if (node) {
-                                this.selectPart(node);
-                                if (code.arg2 === 'visual-mute') this.onMutePart?.(node);
-                            }
-                            break;
-                        } case 'node-visual': {
-                            // check if another node is being selected
-                            // go to graph-visual | deselect
-                            this.graph.hover(this.ux.mousePosition, true);
-                            if (this.graph.isMultiSelected) {
-                                this.graph.setUxState('graph-visual');
-                                this.ux.setUxState('graph-visual');
-                                console.log(">> multi-selection");
-                            }
-                            break;
-                        } case 'graph-visual': {
-                            this.graph.hover(this.ux.mousePosition, true);
-                            // this.graph.setUxState('base');
-                            // this.ux.setUxState('base');
-                            // this.graph.deselectAll();
-                            break;
-                        }
+                } else if (code.arg2 === 'visual') {
+                    this.selectAtCursor(camera, mouseMode);
+                } else if (code.arg2 === 'visual-mute' || code.arg2 === 'visual-solo') {
+                    const node = this.partAtArrangementCursor(camera, mouseMode ? this.ux.mouse.get2DPosition() : null);
+                    if (node) {
+                        this.selectPart(node);
+                        this.onTogglePartMix?.(node, code.arg2 === 'visual-mute' ? 'muted' : 'solo');
                     }
                 }
 
+            } else if (code.arg1 === 'visual-object' && this.selectedVisualLink) {
+                if (code.arg2 === 'edit') this.onEditVisualLink?.(this.selectedVisualLink);
+                else if (code.arg2 === 'quit') this.deselect();
+            } else if (code.arg1 === 'visual-object' && this.selectedVisual) {
+                if (code.arg2 === 'link' || code.arg2 === 'unlink') {
+                    this.changeSelectedVisualLinks(code.arg2 === 'unlink');
+                } else if (code.arg2 === 'delete') {
+                    this.deleteVisual(this.selectedVisual);
+                } else if (code.arg2 === 'edit') {
+                    this.onEditVisual?.(this.selectedVisual);
+                } else if (code.arg2 === 'quit') {
+                    this.deselect();
+                }
             } else if (code.arg1 === 'visual') {
 
                 if (code.arg2 === 'quit' && (this.graph.uxstate === 'node-visual' ||
                     this.graph.uxstate === 'graph-visual')) { this.deselect(); }
-                else if (code.arg2 === 'mute') {
+                else if (code.arg2 === 'mute' || code.arg2 === 'solo') {
                     const node = this.graph.nodes[this.graph.state.selected[0]];
-                    if (node) this.onMutePart?.(node);
+                    if (node) this.onTogglePartMix?.(node, code.arg2 === 'mute' ? 'muted' : 'solo');
                 } else if (code.arg2 === 'cycle-edge' && this.graph.uxstate === 'node-visual') {
                     this.graph.cycleEdge(this.ux.mousePosition);
                 } else if (code.arg2 === 'delete-edge' && this.graph.uxstate === 'node-visual') {
@@ -855,7 +1169,9 @@ export class Environment {
                     this.deselect();
                 } else if (code.arg2 === 'add-edge') {
                     const features = code.arg3 === undefined ? 0 : Number(code.arg3);
-                    if (features === 0 || features === 1 || features === 2 || features === 3) {
+                    if (this.selectedVisualStacks.size) {
+                        this.onSequenceLinkMessage?.('Select a visual object with v to connect stacks.', true);
+                    } else if (features === 0 || features === 1 || features === 2 || features === 3) {
                         this.addSelectedEdge(features);
                     }
                 } else if (code.arg2 === 'edit') {
@@ -879,7 +1195,13 @@ export class Environment {
             }
         }
 
-        if (!this.isWidgetOpen) this.graph.updateGrab(this.ux.mousePosition);
+        if (!this.isWidgetOpen) {
+            this.graph.updateGrab(this.ux.mousePosition);
+            if (this.grabbedVisual && this.ux.mousePosition) {
+                const visual = this.graph.visualObjects.find(item => item.id === this.grabbedVisual?.id);
+                if (visual) visual.position = this.labelPosition.fromArray(this.ux.mousePosition).add(this.grabbedVisual.offset).toArray();
+            }
+        }
         this.cursor.body.visible = this.ux.mousePosition !== null;
         // Keep the cursor proportional to the active grid, including scale toggles.
         // const cursorRadius = C.GRID_SPACING * C.CURSOR_GRID_DIAMETER_RATIO / 2;
@@ -909,11 +1231,14 @@ export class Environment {
         this.graph.updateEdges(renderCamera);
         this.graph.updateDepthFade(this.ux.grid.workplane, this.ux.grid.offset, this.view === '2d');
         this.updateNodeLabel(renderCamera);
-        if (this.historyDirty && !this.isWidgetOpen && !this.graph.isGrabbed) {
+        if (this.historyDirty && !this.isWidgetOpen && !this.graph.isGrabbed && !this.grabbedVisual) {
             this.history.record();
             this.historyDirty = false;
         }
+        if (visualClock) this.visualScene.update(this.scene, this.graph, renderCamera, this.view, time, visualClock,
+            this.grabbedVisual?.id ?? this.visualFocus ?? this.selectedVisual, this.pendingVisualLink?.input, this.selectedVisualLink);
         this.renderer.render(this.scene, renderCamera);
+        this.sequenceOverlay.draw(this.graph, renderCamera, activeSequenceSteps, this.sequenceStart);
     }
 
     public toggleHelper2d() { this.ux.toggleHelper2d(); }

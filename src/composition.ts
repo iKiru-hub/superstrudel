@@ -1,4 +1,6 @@
+import { arrangementRoots, arrangementSequences, stackMembership } from './arrangement.js';
 import { parseGraphJson } from './graph-json.js';
+import { hasSoloParts, partIsAudible } from './part-mix.js';
 import type { GraphJson } from './graph-json.js';
 import type { Environment } from './lib.js';
 
@@ -9,25 +11,53 @@ const partEnd = '\n);\n';
 export const minimumBpm = 30;
 export const maximumBpm = 300;
 
-export function buildComposition(project: Pick<Project, 'graph' | 'bpm' | 'setup'>, withEvents = false) {
+export function buildComposition(project: Pick<Project, 'graph' | 'bpm' | 'setup'>, withEvents = false, legacyFlat = false) {
     const nodes = project.graph.nodes.filter(node => node.notes.length);
-    const hasSolo = nodes.some(node => node.solo);
+    const membership = stackMembership(project.graph);
+    const mutedStacks = new Set(project.graph.containers?.filter(container => container.muted).map(container => container.id));
+    const stackIsAudible = (id: string) => legacyFlat || !mutedStacks.has(membership.get(id) ?? '');
+    const hasSolo = hasSoloParts(nodes.filter(node => stackIsAudible(node.id)));
     const prelude = `setcps(${project.bpm} / 240);\n`;
     const setupRange = { start: prelude.length, end: prelude.length + project.setup.length };
     let source = `${prelude}${project.setup}\n`;
     const ranges: { start: number; end: number; title: string; id: string }[] = [];
-    const parts: string[] = [];
+    const expressions = new Map<string, string>();
     nodes.forEach((node, i) => {
         const expression = node.notes[0].content;
-        const enabled = !node.muted && (!hasSolo || node.solo);
         // Disabled drafts are preserved in project metadata. They need no parsing during playback.
-        if (!enabled) return;
+        if (!stackIsAudible(node.id) || !partIsAudible(node, hasSolo)) return;
         const name = `__ss_part_${i}`;
         source += partHead(i);
         ranges.push({ start: source.length, end: source.length + expression.length, title: node.name, id: node.id });
         source += (expression.trim() ? expression : 'silence') + partEnd;
-        parts.push(withEvents ? `__ss_tag(${name}, ${ranges.length - 1})` : `${name}()`);
+        expressions.set(node.id, withEvents ? `__ss_tag(${name}, ${ranges.length - 1})` : `${name}()`);
     });
+    const parts = legacyFlat ? [...expressions.values()] : [];
+    if (!legacyFlat) {
+        for (const container of project.graph.containers ?? []) {
+            const members = container.nodes.flatMap(id => {
+                const expression = expressions.get(id);
+                return membership.get(id) === container.id && expression ? [expression] : [];
+            });
+            if (members.length) expressions.set(container.id, `stack(${members.join(', ')})`);
+        }
+        const roots = arrangementRoots(project.graph);
+        const chains = arrangementSequences(project.graph);
+        const chained = new Set(chains.flatMap(chain => chain.map(step => step.id)));
+        const start = new Map(chains.map(chain => [chain[0].id, chain]));
+        for (const root of roots) {
+            const chain = start.get(root.id);
+            if (chain) {
+                const steps = chain.map(({ id, cycles }) => ({ cycles, expression: expressions.get(id) ?? 'silence' }));
+                parts.push(steps.every(step => step.cycles === 1)
+                    ? `cat(${steps.map(step => step.expression).join(', ')})`
+                    : `arrange(${steps.map(step => `[${step.cycles}, ${step.expression}]`).join(', ')})`);
+            } else if (!chained.has(root.id)) {
+                const expression = expressions.get(root.id);
+                if (expression) parts.push(expression);
+            }
+        }
+    }
     source += parts.length ? `stack(\n  ${parts.join(',\n  ')}\n)\n` : 'silence\n';
     return { source, ranges, setupRange };
 }
@@ -66,8 +96,10 @@ export function parseProject(file: string): Project {
         node.notes[0].content = source.slice(start, end);
     }
     const project = { graph, bpm, camera, setup: source.slice(setupStart, setupStart + setupLength) };
-    const canonical = serialize(project);
-    if (canonical.slice(canonical.indexOf('\n') + 1) !== source) {
+    const legacy = graph.sequenceEdges === undefined
+        && graph.nodes.every(node => node.cycles === undefined)
+        && (graph.containers ?? []).every(container => container.cycles === undefined && container.muted === undefined);
+    if (buildComposition(project).source !== source && (!legacy || buildComposition(project, false, true).source !== source)) {
         throw new Error('This file was edited outside Superstrudel and its source ranges no longer match.');
     }
     return project;

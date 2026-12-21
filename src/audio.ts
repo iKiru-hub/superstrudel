@@ -10,7 +10,7 @@ import type { TextRange } from './live-highlights.js';
 type SourceRange = { start: number; end: number };
 export type MusicEvent = {
     id: string; time: number; duration: number; note: unknown; sound: unknown; frequency: unknown;
-    revision: unknown; locations: SourceRange[];
+    color?: string; revision: unknown; locations: SourceRange[];
 };
 
 type Pattern = {
@@ -59,7 +59,8 @@ export class Transport {
                 const id = hap.value?.__superstrudelPart;
                 if (typeof id === 'string') {
                     this.events.push({ id, time, duration: hap.duration / cps, note: hap.value.note,
-                        sound: hap.value.s, frequency: hap.value.freq, revision: hap.value.__superstrudelRevision, locations: hap.context.locations ?? [] });
+                        sound: hap.value.s, frequency: hap.value.freq,
+                        color: typeof hap.value.color === 'string' ? hap.value.color : undefined, revision: hap.value.__superstrudelRevision, locations: hap.context.locations ?? [] });
                     if (this.events.length > 480) this.events.splice(0, this.events.length - 480);
                 }
                 const key = typeof id === 'string' && this.audioDisplays.has(id) ? this.analyserKey(id) : undefined;

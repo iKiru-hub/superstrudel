@@ -1,3 +1,7 @@
+import { inVisualRange, rgbaHex, validVisualShape, visualLinkStyle } from './visual-model.js';
+import type { VisualObjectData, VisualLinkData } from './visual-model.js';
+import { arrangementRoots, sequenceProblem, validCycles } from './arrangement.js';
+import type { SequenceEdge } from './arrangement.js';
 import { isPngFilename } from './media.js';
 import { partDisplays } from './types.js';
 import type { DefaultLookOrder, PartDisplay } from './types.js';
@@ -11,6 +15,7 @@ export type GraphJson = {
         name: string;
         muted?: boolean;
         solo?: boolean;
+        cycles?: number;
         partDisplay?: PartDisplay;
         position: [number, number, number];
         notes: { title: string; content: string }[];
@@ -26,8 +31,11 @@ export type GraphJson = {
         visible: boolean;
         color: string;
     }[];
-    containers?: { id: string; name: string; nodes: string[]; tightness: number;
+    containers?: { id: string; name: string; nodes: string[]; tightness: number; muted?: boolean; cycles?: number;
         display?: { look: 'base' | 'name'; defaultOrder: DefaultLookOrder } }[];
+    sequenceEdges?: SequenceEdge[];
+    visualObjects?: VisualObjectData[];
+    visualLinks?: VisualLinkData[];
     selected: string[];
 };
 
@@ -78,6 +86,8 @@ export function parseGraphJson(json: string | unknown): GraphJson {
     for (const c of d.containers ?? []) {
         check(object(c) && typeof c.id === 'string' && c.id.length > 0 && !containerIds.has(c.id), 'unique container id required');
         containerIds.add(c.id);
+        check(c.muted === undefined || typeof c.muted === 'boolean', `${c.id}.muted`);
+        check(c.cycles === undefined || validCycles(c.cycles), `${c.id}.cycles`);
         if (c.display !== undefined) {
             const v = c.display;
             check(object(v) && ['base', 'name'].includes(v.look) && Array.isArray(v.defaultOrder)
@@ -87,9 +97,49 @@ export function parseGraphJson(json: string | unknown): GraphJson {
         check(strings(c.nodes) && new Set(c.nodes).size === c.nodes.length && c.nodes.every((id: string) => nodeIds.has(id)), `${c.id}.nodes`);
     }
     for (const node of d.nodes) {
+        check(node.cycles === undefined || validCycles(node.cycles), `${node.id}.cycles`);
         check(node.muted === undefined || typeof node.muted === 'boolean', `${node.id}.muted`);
         check(node.solo === undefined || typeof node.solo === 'boolean', `${node.id}.solo`);
         check(node.partDisplay === undefined || partDisplays.includes(node.partDisplay), `${node.id}.partDisplay`);
+    }
+    if (d.sequenceEdges !== undefined) {
+        check(Array.isArray(d.sequenceEdges), 'sequenceEdges must be an array');
+        const sequenceIds = new Set<string>();
+        for (const edge of d.sequenceEdges) {
+            check(object(edge) && typeof edge.id === 'string' && edge.id.length > 0 && !sequenceIds.has(edge.id), 'unique sequence edge id required');
+            check(typeof edge.from === 'string' && typeof edge.to === 'string', `${edge.id}.endpoints`);
+            sequenceIds.add(edge.id);
+        }
+        const roots = arrangementRoots(d);
+        const rootIds = new Set(roots.map(root => root.id));
+        check(d.sequenceEdges.length === 0 || rootIds.size === roots.length, 'ambiguous sequence endpoints');
+        const problem = sequenceProblem(d.sequenceEdges, rootIds);
+        check(!problem, problem ?? '');
+    }
+    check(d.visualObjects === undefined || Array.isArray(d.visualObjects), 'visualObjects must be an array');
+    const visualIds = new Set<string>();
+    for (const visual of d.visualObjects ?? []) {
+        check(object(visual) && typeof visual.id === 'string' && visual.id.length > 0 && !visualIds.has(visual.id), 'unique visual id required');
+        visualIds.add(visual.id);
+        check(typeof visual.name === 'string' && visual.name.trim().length > 0 && visual.name.length <= 80, `${visual.id}.name`);
+        check(Array.isArray(visual.position) && visual.position.length === 3 && visual.position.every(Number.isFinite), `${visual.id}.position`);
+        check(validVisualShape(visual.shape) && rgbaHex(visual.color) && inVisualRange(visual.size, 'size')
+            && inVisualRange(visual.response, 'response') && inVisualRange(visual.pulse, 'pulse'), `${visual.id}.parameters`);
+    }
+    check(d.visualLinks === undefined || Array.isArray(d.visualLinks), 'visualLinks must be an array');
+    const linkIds = new Set<string>();
+    const endpoints = new Set<string>();
+    for (const link of d.visualLinks ?? []) {
+        check(object(link) && typeof link.id === 'string' && link.id.length > 0 && !linkIds.has(link.id), 'unique visual link id required');
+        linkIds.add(link.id);
+        check(visualIds.has(link.target) && (link.kind === 'part' ? nodeIds.has(link.source)
+            : link.kind === 'stack' && containerIds.has(link.source)), `${link.id}.endpoints`);
+        const endpoint = JSON.stringify([link.kind, link.source, link.target]);
+        check(!endpoints.has(endpoint), 'duplicate visual link');
+        endpoints.add(endpoint);
+        try { visualLinkStyle({ color: link.color, intensity: link.intensity, pulse: link.pulse }); }
+        catch { check(false, `${link.id}.parameters`); }
+        check(inVisualRange(link.pulse, 'pulse'), `${link.id}.pulse`);
     }
     const edgeIds = new Set<string>();
     for (const e of d.edges) {

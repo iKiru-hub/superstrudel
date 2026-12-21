@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 
-export type Uxstate = 'base' | 'node-visual' | 'graph-visual'| 'container' | 'container-visual' | 'quadrant';
+export type Uxstate = 'base' | 'node-visual' | 'graph-visual'| 'container' | 'container-visual' | 'quadrant' | 'visual-object';
 
 // --- graph
 

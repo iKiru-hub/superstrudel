@@ -38,12 +38,13 @@
       <label class="name-field">Name <input id="part-name" maxlength="80" autocomplete="off"></label>
     </div>
     <div id="code-editor"></div>
+    <div class="visual-key-hint part-key-hint"><kbd>Shift Tab</kbd> controls <kbd>j</kbd> <kbd>k</kbd> move <kbd>i</kbd> edit <kbd>q</kbd> close</div>
     <div class="panel-footer"><span id="editor-hint">Vim · i to insert</span><div><button id="remove-part">Delete part</button><button id="done">Done</button></div></div>
   </section>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <footer class="dock panel">
     <div class="visual"><button id="visuals" aria-pressed="true" title="Show or hide event visualization">Events</button><canvas id="events" aria-label="Recent Strudel events"></canvas><span id="cycle">Stopped</span></div>
-    <div class="scene-tools"><button id="view">2D</button></div>
+    <div class="scene-tools"><button id="open-visuals" title="Add and edit visual objects">Visuals</button><button id="arrangement" title="Edit stacks and sequences">Arrange</button><button id="view">2D</button></div>
   </footer>
   <dialog id="file-dialog"><form method="dialog"><div class="panel-title"><h2 id="file-title">Open</h2><button value="cancel" aria-label="Close dialog">×</button></div><div id="file-list"></div><label id="file-name-label">Name <input id="file-name" autocomplete="off" maxlength="80"></label><p id="file-error" role="status"></p><div class="panel-footer"><button value="cancel">Cancel</button><button id="file-submit" value="confirm" class="primary">Confirm</button></div></form></dialog>
   <dialog id="help-dialog" aria-labelledby="help-title">
@@ -61,13 +62,39 @@
         <section><h3>Parts</h3><dl>
           <dt><kbd>a a</kbd> <kbd>v</kbd></dt><dd>Add at the cursor or select a card.</dd>
           <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, then toggle mute.</dd>
+          <dt><kbd>v</kbd> <kbd>s</kbd></dt><dd>Select a card, then toggle solo.</dd>
           <dt><kbd>i</kbd> <kbd>q</kbd></dt><dd>Edit the selected card or clear selection.</dd>
           <dt><kbd>._spectrum()</kbd></dt><dd>Show a visual on a card. Omit <kbd>_</kbd> for the bottom panel.</dd>
           <dt><kbd>y y</kbd> <kbd>p p</kbd> <kbd>d d</kbd></dt><dd>Copy, paste, or delete at the cursor.</dd>
           <dt><kbd>Ctrl/⌘ Z</kbd></dt><dd>Undo. Hold Shift to redo.</dd>
         </dl></section>
+        <section><h3>Arrangement</h3><dl>
+          <dt><kbd>Arrange</kbd></dt><dd>Open the panel beside the 2D/3D button.</dd>
+          <dt><kbd>Stack</kbd></dt><dd>Put parts in a rectangle or box to play them together. Loose parts keep playing alongside it.</dd>
+          <dt><kbd>&gt;</kbd> move <kbd>&gt;</kbd></dt><dd>Press <kbd>&gt;</kbd> over the first card or stack, move the cursor, then press <kbd>&gt;</kbd> over the destination. Point at a member to link its whole stack. Press <kbd>Esc</kbd> to cancel.</dd>
+          <dt><kbd>&lt;</kbd></dt><dd>Point at the source card or stack to remove its outgoing sequence arrow.</dd>
+          <dt><kbd>d c</kbd></dt><dd>Point at a member card to take it out of its stack. You can also detach members in Arrange. Detaching the last member removes the empty stack and its arrows.</dd>
+          <dt><kbd>A → B</kbd></dt><dd>Link loose parts or whole stacks with dashed arrows. One cycle each uses <kbd>cat</kbd>. Edit step lengths to use <kbd>arrange</kbd>.</dd>
+          <dt><kbd>Mute</kbd></dt><dd>Silence a part or stack. The outline follows the active step, including muted slots.</dd>
+          <dt><kbd>Play</kbd></dt><dd>Apply changes to stacks, arrows, and cycle counts while playback is running.</dd>
+        </dl></section>
+        <section><h3>Visual objects</h3><dl>
+          <dt><kbd>a v</kbd></dt><dd>Add a visual at the cursor. Open Visuals to manage objects and edit their inputs.</dd>
+          <dt><kbd>v</kbd> <kbd>e e</kbd></dt><dd>Press <kbd>v</kbd> over each part or stack and one visual. Press <kbd>e e</kbd> to link the sources to the visual. Point inside a stack away from its cards to select the whole stack.</dd>
+          <dt><kbd>d e</kbd></dt><dd>Remove input links between the selected sources and visual. Press <kbd>v</kbd> again over a selected item to deselect it.</dd>
+          <dt><kbd>]</kbd> <kbd>[</kbd></dt><dd>You can also press <kbd>]</kbd> over a source and again over a visual to link them. Use <kbd>[</kbd> the same way to unlink. <kbd>Esc</kbd> cancels.</dd>
+          <dt><kbd>v</kbd> <kbd>d d</kbd></dt><dd>Select the visual at the cursor, then delete it and its input links. Press <kbd>q</kbd> to clear the selection.</dd>
+          <dt><kbd>v</kbd> <kbd>i</kbd></dt><dd>Point at a visual input line and press <kbd>v</kbd> to select it. Press <kbd>i</kbd> to edit its color, intensity, and pulse.</dd>
+          <dt><kbd>e v</kbd> <kbd>i</kbd></dt><dd>Edit the visual at the cursor or the selected visual. You can also double-click it.</dd>
+          <dt><kbd>g</kbd></dt><dd>Grab a visual, move it with the cursor, and press <kbd>g</kbd> to place it.</dd>
+          <dt><kbd>j k</kbd> <kbd>h l</kbd></dt><dd>Move between Visuals controls or adjust a slider or menu. Use <kbd>gg</kbd> and <kbd>G</kbd> to jump to the first or last control.</dd>
+          <dt><kbd>i</kbd> <kbd>q</kbd></dt><dd>Edit or activate the focused Visuals control, or close the widget.</dd>
+          <dt><kbd>:w</kbd> <kbd>Esc</kbd></dt><dd>Apply input JSON from Vim Normal mode. Press <kbd>Esc</kbd> in Normal mode to return to the input list.</dd>
+        </dl></section>
         <section><h3>Code editor</h3><dl>
           <dt><kbd>i</kbd> <kbd>v</kbd></dt><dd>Enter Insert or Visual mode from Vim Normal mode.</dd>
+          <dt><kbd>Shift Tab</kbd> <kbd>Tab</kbd></dt><dd>In Normal mode, move from code to the preceding or following widget control.</dd>
+          <dt><kbd>j k</kbd> <kbd>gg</kbd> <kbd>G</kbd></dt><dd>Move between part editor controls or jump to the first or last control. Use <kbd>i</kbd> to edit the name or activate a button, and <kbd>q</kbd> to close.</dd>
           <dt><kbd>Esc</kbd></dt><dd>Return to Normal mode. Press again to close the editor.</dd>
         </dl></section>
         <section><h3>Playback and files</h3><dl>
@@ -76,8 +103,79 @@
           <dt><kbd>Ctrl/⌘ S</kbd> <kbd>:w</kbd></dt><dd>Save. Add Shift to the keyboard shortcut for Save as.</dd>
           <dt><kbd>:e</kbd></dt><dd>Open from the Vim editor. Use <kbd>:l</kbd> on the canvas.</dd>
         </dl></section>
+        <section><h3>Instruments</h3><dl id="help-instruments"></dl></section>
       </div>
     </form>
+  </dialog>
+  <dialog id="visual-dialog" aria-labelledby="visual-title">
+    <form method="dialog" class="panel-title"><h2 id="visual-title">Visual objects</h2><button aria-label="Close visual objects" autofocus>×</button></form>
+    <div class="visual-settings">
+      <div class="visual-object-picker">
+        <select id="visual-object" aria-label="Visual object"></select>
+        <button id="add-visual" class="primary" type="button">+ Add visual</button>
+      </div>
+      <p class="empty" id="visual-empty">Add an orbit waveform or spectrum waterfall, then link audio from your composition.</p>
+      <div id="visual-settings-fields" hidden>
+        <div class="visual-param-grid">
+          <label for="visual-name">Name <input id="visual-name" maxlength="80"></label>
+          <label for="visual-shape">Form <select id="visual-shape"></select></label>
+          <label for="visual-size">Size <output id="visual-size-value" for="visual-size"></output><input type="range" id="visual-size" min="10" max="168" step="1"></label>
+          <label for="visual-response">Response <output id="visual-response-value" for="visual-response"></output><input type="range" id="visual-response" min="0" max="3" step=".05"></label>
+          <label for="visual-pulse">Cycle pulse <output id="visual-pulse-value" for="visual-pulse"></output><input type="range" id="visual-pulse" min="0" max="1" step=".05"></label>
+          <label for="visual-color">Color <input type="color" id="visual-color"></label>
+        </div>
+        <section aria-labelledby="visual-links-title">
+          <h3 id="visual-links-title">Audio inputs</h3>
+          <div id="visual-links"></div>
+          <form id="visual-link-form">
+            <select id="visual-source" aria-label="Audio source"></select>
+            <button type="submit">Link input</button>
+          </form>
+          <form id="visual-link-code-form" hidden>
+            <p id="visual-link-label">Input code</p>
+            <div id="visual-link-code"></div>
+            <p id="visual-code-hint">Use Vim to edit JSON. Apply with :w or Ctrl/⌘ Enter. Intensity is 0–3 and pulse is 0–1.</p>
+            <div class="visual-link-actions"><button type="button" id="visual-link-cancel">Cancel</button><button class="primary" type="submit">Apply input code</button></div>
+          </form>
+          <p id="visual-status" role="status"></p>
+        </section>
+      </div>
+    </div>
+    <div class="visual-key-hint"><kbd>j</kbd> <kbd>k</kbd> move <kbd>h</kbd> <kbd>l</kbd> adjust <kbd>i</kbd> edit <kbd>q</kbd> close</div>
+    <div class="panel-footer">
+      <div><button id="visual-play" type="button">Play / apply</button><button id="visual-stop" type="button">Stop</button></div>
+      <button id="delete-visual" type="button" hidden>Delete visual</button>
+    </div>
+  </dialog>
+  <dialog id="arrangement-dialog" aria-labelledby="arrangement-title">
+    <form method="dialog" class="panel-title"><h2 id="arrangement-title">Arrangement</h2><button aria-label="Close arrangement" autofocus>×</button></form>
+    <div class="arrangement-body">
+      <section aria-labelledby="stack-title">
+        <h3 id="stack-title">Stacks</h3>
+        <div id="stack-list"></div>
+        <p id="stack-empty" class="empty" hidden>Add a loose part to create a stack.</p>
+        <details id="stack-builder">
+          <summary>Create a stack</summary>
+          <form id="stack-form">
+            <label for="stack-name">Name <input id="stack-name" placeholder="Stack name" maxlength="80"></label>
+            <fieldset id="stack-parts"></fieldset>
+            <button type="submit" class="primary">Create stack</button>
+          </form>
+        </details>
+      </section>
+      <section aria-labelledby="sequence-title">
+        <h3 id="sequence-title">Sequences</h3>
+        <div id="sequence-list"></div>
+        <p id="sequence-empty" class="empty" hidden>A sequence needs two loose parts, stacks, or one of each.</p>
+        <form id="sequence-form">
+          <label for="sequence-from">From <select id="sequence-from"></select></label>
+          <label for="sequence-to">To <select id="sequence-to"></select></label>
+          <button type="submit" class="primary">Add arrow</button>
+        </form>
+        <p id="arrangement-status" role="status"></p>
+      </section>
+    </div>
+    <form method="dialog" class="panel-footer"><span>Loose parts play alongside stacks and sequences.</span><button>Done</button></form>
   </dialog>
   <dialog id="sounds-dialog" aria-labelledby="sounds-title">
     <form method="dialog"><div class="panel-title"><h2 id="sounds-title">Sounds</h2><button aria-label="Close sounds">×</button></div></form>

@@ -1,4 +1,8 @@
+import { installVisualEditor } from './visual-editor.js';
+import { activeSequenceSteps, arrangementSequences } from './arrangement.js';
+import { installArrangementEditor } from './arrangement-editor.js';
 import './style.css';
+import { hasSoloParts, partIsAudible } from './part-mix.js';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import { syntaxHighlighting } from '@codemirror/language';
@@ -11,6 +15,7 @@ import type { Project } from './composition.js';
 import { message, Transport } from './audio.js';
 import { PartVisuals } from './part-visuals.js';
 import { installSoundsBrowser } from './sounds-browser.js';
+import { instruments } from './instruments.js';
 import { appearance, isTheme, partTint, restoreAppearance, setAppearance } from './themes.js';
 import type { ThemeName, ColorMode } from './themes.js';
 import { liveHighlights, showLiveRanges } from './live-highlights.js';
@@ -55,6 +60,7 @@ let highlightKey = '';
 let queued = false;
 let transportRequest = 0;
 let playingProject: Project | undefined;
+let playingSequences: ReturnType<typeof arrangementSequences> = [];
 let visualEnabled = true;
 let zen = false;
 let busy = false;
@@ -74,7 +80,6 @@ function notify(text: string, error = false) {
 }
 
 function byId(id: string) { return environment.graph.nodes.find(node => node.id === id); }
-function selected() { return environment.graph.nodes[environment.graph.state.selected[0]]; }
 function cameraSnapshot() {
     const state = environment.cameraState;
     const round = (n: number) => Number(n.toFixed(5));
@@ -114,6 +119,8 @@ function openEditor(part?: Part) {
     editing = part?.id ?? 'setup';
     draft = part?.notes[0].content ?? setup;
     input('part-name').value = part?.name ?? '';
+    input('part-name').readOnly = true;
+    editorJumpPending = false;
     element('part-fields').hidden = !part;
     button('remove-part').hidden = !part;
     element('editor-title').textContent = part ? 'Edit part' : 'Shared setup';
@@ -177,12 +184,24 @@ function togglePartMix(part: Part, key: 'muted' | 'solo') {
     part[key] = !part[key];
     environment.recordEdit();
     renderParts();
+    applyMix();
+}
+
+function applyMix() {
     if (!playingProject || !transport.running) return;
+    const stacks = new Map(environment.graph.containers.map(container => [container.id, container]));
     const mix = new Map(environment.graph.nodes.map(node => [node.id, node]));
-    const graph = { ...playingProject.graph, nodes: playingProject.graph.nodes.map(node => {
-        const current = mix.get(node.id);
-        return current ? { ...node, muted: current.muted, solo: current.solo } : node;
-    }) };
+    const graph = {
+        ...playingProject.graph,
+        nodes: playingProject.graph.nodes.map(node => {
+            const current = mix.get(node.id);
+            return current ? { ...node, muted: current.muted, solo: current.solo } : node;
+        }),
+        containers: playingProject.graph.containers?.map(container => {
+            const current = stacks.get(container.id);
+            return current ? { ...container, muted: current.muted } : container;
+        }),
+    };
     // Apply the mixer to the running code, including when a draft is incomplete.
     void play({ ...playingProject, graph });
 }
@@ -231,11 +250,16 @@ function renderParts() {
         }
     }
     const playing = new Set(transport.events.filter(event => event.time <= transport.time && event.time > transport.time - .2).map(event => event.id));
+    const mutedMembers = environment.graph.mutedStackMembers();
+    const stackIsAudible = (node: Part) => !mutedMembers.has(node.index);
+    const soloActive = hasSoloParts(nodes.filter(stackIsAudible));
     for (const node of nodes) {
         const row = partRows.get(node.id)!;
-        row.classList.toggle('selected', selected()?.id === node.id);
+        const audible = stackIsAudible(node) && partIsAudible(node, soloActive);
+        row.classList.toggle('selected', environment.graph.state.selected.includes(node.index));
         row.classList.toggle('muted', node.muted);
-        row.classList.toggle('sounding', visualEnabled && !node.muted && playing.has(node.id));
+        row.classList.toggle('dimmed', !audible);
+        row.classList.toggle('sounding', visualEnabled && audible && playing.has(node.id));
         row.children[1].setAttribute('aria-pressed', String(node.muted));
         row.children[2].setAttribute('aria-pressed', String(node.solo));
     }
@@ -247,7 +271,10 @@ async function play(project = snapshot()) {
     button('stop').disabled = false;
     notify('');
     try {
-        if (await transport.apply(project) && request === transportRequest) playingProject = project;
+        if (await transport.apply(project) && request === transportRequest) {
+            playingProject = project;
+            playingSequences = arrangementSequences(project.graph);
+        }
     } catch (error) {
         if (request === transportRequest) notify(message(error), true);
     } finally {
@@ -263,6 +290,7 @@ function stop() {
     transportRequest++;
     transport.stop();
     playingProject = undefined;
+    playingSequences = [];
     queued = false;
     button('play').textContent = '▶ Play';
     button('stop').disabled = true;
@@ -352,7 +380,7 @@ async function filePrompt(mode: 'open' | 'save') {
                 const file = await api<{ source: string; revision: string }>(requested);
                 const project = parseProject(file.source);
                 if (!confirmReplace()) return;
-                loadProject(project, requested, file.revision, file.source);
+                loadProject(project, requested, file.revision);
                 notify(`Opened ${requested}`);
             }
             modal.close();
@@ -362,6 +390,19 @@ async function filePrompt(mode: 'open' | 'save') {
     };
 }
 function saveAction() { void save().catch(error => notify(message(error), true)); }
+const instrumentHelp = element('help-instruments');
+for (const [label, snippet] of [
+    ...Object.entries(instruments).map(([name, instrument]) => [instrument.label, `s("${name}")`]),
+    ['Roland TR-909', '.bank("RolandTR909")'],
+]) {
+    const name = document.createElement('dt');
+    name.textContent = label;
+    const description = document.createElement('dd');
+    const code = document.createElement('code');
+    code.textContent = snippet;
+    description.append(code);
+    instrumentHelp.append(name, description);
+}
 function showHelp() { if (!dialog('help-dialog').open) dialog('help-dialog').showModal(); }
 
 function toggleZen() {
@@ -420,6 +461,24 @@ button('remove-part').onclick = () => {
 };
 button('done').onclick = button('close-editor').onclick = () => closeEditor(true);
 button('help').onclick = showHelp;
+installArrangementEditor(environment, {
+    beforeOpen: () => closeEditor(),
+    toggleMute: id => {
+        const part = byId(id);
+        if (part) { togglePartMix(part, 'muted'); return; }
+        const stack = environment.graph.containers.find(container => container.id === id);
+        if (!stack) return;
+        stack.muted = !stack.muted;
+        environment.recordEdit();
+        renderParts();
+        applyMix();
+    },
+});
+installVisualEditor(environment, {
+    beforeOpen: () => closeEditor(),
+    play: () => void play(),
+    stop,
+});
 button('zen').onclick = toggleZen;
 button('view').onclick = () => { environment.setView(environment.view === '2d' ? '3d' : '2d'); scene.focus(); };
 button('preview').onclick = () => {
@@ -444,15 +503,78 @@ input('bpm').onchange = () => {
     if (Number.isFinite(value)) bpm = Math.min(maximumBpm, Math.max(minimumBpm, value));
     input('bpm').value = String(bpm);
 };
+environment.onSequenceLinkMessage = notify;
 environment.onAddPart = () => addPart(true);
 environment.onEditPart = openEditor;
-environment.onMutePart = part => togglePartMix(part, 'muted');
+environment.onTogglePartMix = togglePartMix;
 environment.onSaveProject = saveAction;
 environment.onOpenProject = () => void filePrompt('open');
-scene.addEventListener('dblclick', event => { const part = environment.pickPart(event); if (part) openEditor(part); });
+scene.addEventListener('dblclick', event => {
+    const part = environment.pickPart(event);
+    if (part) openEditor(part);
+    else {
+        const visual = environment.pickVisual(event);
+        if (visual) environment.onEditVisual?.(visual.id);
+    }
+});
 window.addEventListener('resize', () => environment.resize());
-Vim.defineEx('write', 'w', () => saveAction());
+Vim.defineEx('write', 'w', cm => {
+    const inputForm = cm.getWrapperElement().closest<HTMLFormElement>('#visual-link-code-form');
+    if (inputForm) inputForm.requestSubmit();
+    else saveAction();
+});
 Vim.defineEx('edit', 'e', () => void filePrompt('open'));
+const partName = input('part-name');
+let editorJumpPending = false;
+partName.onpointerdown = () => { partName.readOnly = false; };
+partName.onblur = () => { partName.readOnly = true; };
+
+element('editor-panel').addEventListener('keydown', event => {
+    if (!editor || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!(event.target instanceof HTMLElement)) return;
+    const target = event.target;
+    const code = editor.contentDOM;
+    const inCode = editor.dom.contains(target);
+    const handled = () => { event.preventDefault(); event.stopPropagation(); };
+    if (target === partName && !partName.readOnly) {
+        if (event.key === 'Enter') { handled(); partName.readOnly = true; }
+        return;
+    }
+    const controls = [button('close-editor'), partName, code, button('remove-part'), button('done')]
+        .filter(control => !control.closest('[hidden]') && !control.matches(':disabled'));
+    if (inCode) {
+        editorJumpPending = false;
+        const state = getCM(editor)?.state.vim;
+        if (event.key !== 'Tab' || state?.insertMode || state?.visualMode || editor.dom.querySelector('.cm-vim-panel')) return;
+        const adjacent = controls[controls.indexOf(code) + (event.shiftKey ? -1 : 1)];
+        if (adjacent) { handled(); adjacent.focus(); }
+        return;
+    }
+    const jump = editorJumpPending;
+    editorJumpPending = event.key === 'g' && !jump && !event.repeat;
+    if (event.key === 'j' || event.key === 'k') {
+        handled();
+        const index = controls.indexOf(target);
+        controls[Math.max(0, Math.min(controls.length - 1, index + (event.key === 'j' ? 1 : -1)))]?.focus();
+    } else if (event.key === 'g' || event.key === 'G') {
+        handled();
+        if (event.key === 'G') controls.at(-1)?.focus();
+        else if (jump && !event.repeat) controls[0]?.focus();
+    } else if (!event.repeat && event.key === 'i') {
+        if (target === partName) {
+            handled();
+            partName.readOnly = false;
+            partName.setSelectionRange(partName.value.length, partName.value.length);
+        } else if (target instanceof HTMLButtonElement) {
+            handled();
+            target.click();
+        }
+    } else if (!event.repeat && event.key === 'q') {
+        handled();
+        closeEditor(true);
+    }
+}, { capture: true });
+
 window.addEventListener('keydown', event => {
     if (event.isComposing || document.querySelector('dialog[open]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -460,10 +582,18 @@ window.addEventListener('keydown', event => {
             event.key.toLowerCase() === 's' ? event.shiftKey ? () => void filePrompt('save') : saveAction : undefined;
         if (action) { event.preventDefault(); event.stopPropagation(); if (!event.repeat) action(); }
     } else if (event.key === 'Escape' && editor && !event.repeat) {
+        if (event.target === partName && !partName.readOnly) {
+            partName.readOnly = true;
+            event.preventDefault(); event.stopPropagation();
+            return;
+        }
         const vimState = getCM(editor)?.state.vim;
         if (editor.hasFocus && (vimState?.insertMode || vimState?.visualMode || editor.dom.querySelector('.cm-vim-panel'))) return;
         closeEditor(true);
         event.preventDefault(); event.stopPropagation();
+    } else if (event.key === 'Escape' && event.target === scene && (environment.cancelVisualAction() || environment.cancelSequenceLink())) {
+        event.preventDefault();
+        event.stopPropagation();
     } else if (!event.repeat && (event.key === 'Escape' && zen || event.key === 'z' && event.target === scene)) {
         event.preventDefault(); event.stopPropagation(); toggleZen();
     } else if (event.key === '?' && !event.repeat && event.target === scene) {
@@ -492,8 +622,9 @@ function frame(timestamp: number) {
     requestAnimationFrame(frame);
     partVisuals.update(environment.graph.nodes, transport, timestamp,
         editor && editing ? { id: editing, text: draft } : undefined,
-        visualEnabled && !zen ? eventCanvas : undefined);
-    environment.call();
+        visualEnabled && !zen ? eventCanvas : undefined, environment.visualScene.inputs);
+    const cycle = transport.cycle;
+    environment.call(transport.running && playingSequences.length ? activeSequenceSteps(playingSequences, cycle) : undefined, transport, timestamp);
     if (editor && editing) {
         const ranges = transport.highlightRanges(editing, draft);
         const key = ranges.map(({ from, to }) => `${from}:${to}`).join(',');
@@ -514,7 +645,7 @@ function frame(timestamp: number) {
         } catch { /* Disk saving remains available if browser storage is full. */ }
         lastFileCheck = timestamp;
     }
-    element('cycle').textContent = transport.running ? `Cycle ${Math.floor(Math.max(0, transport.cycle)) + 1}` : 'Stopped';
+    element('cycle').textContent = transport.running ? `Cycle ${Math.floor(Math.max(0, cycle)) + 1}` : 'Stopped';
 }
 renderParts();
 scene.focus({ preventScroll: true });
