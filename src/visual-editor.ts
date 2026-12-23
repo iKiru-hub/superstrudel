@@ -119,7 +119,7 @@ export function installVisualEditor(environment: Environment, options: {
                 sources.add(new Option(label, JSON.stringify(input)));
             }
         };
-        graph.nodes.filter(part => part.notes.length).forEach(part => addSource({ source: part.id, kind: 'part' }, part.name));
+        graph.nodes.filter(part => part.kind !== 'function' && part.notes.length).forEach(part => addSource({ source: part.id, kind: 'part' }, part.name));
         graph.containers.forEach(stack => addSource({ source: stack.id, kind: 'stack' }, `${stack.name} · stack`));
         const disabled = sources.options.length === 1;
         sources.disabled = disabled;

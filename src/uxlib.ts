@@ -862,6 +862,10 @@ export class UxController {
                 this.keyboard.addMarker();
                 return { on: !stroke.repeat, arg1: 'ux', arg2: stroke.key === ']' ? 'link-visual' : 'unlink-visual' };
             }
+            if (this.uxstate === 'base' && stroke.key === 'f' && prefix?.key === 'a' && !prefix.ctrl && !prefix.meta && !prefix.alt) {
+                this.keyboard.addMarker();
+                return { on: !stroke.repeat, arg1: 'ux', arg2: 'add-function' };
+            }
             const visualAction = stroke.key === 'v' && prefix?.key === 'a' ? 'add-visual'
                 : stroke.key === 'v' && prefix?.key === 'e' ? 'edit-visual' : undefined;
             if (visualAction && !prefix?.ctrl && !prefix?.meta && !prefix?.alt) {

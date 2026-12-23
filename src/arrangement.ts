@@ -20,7 +20,7 @@ export function stackMembership(graph: Pick<GraphJson, 'containers'>) {
 
 export function arrangementRoots(graph: GraphJson) {
     const membership = stackMembership(graph);
-    return [...graph.nodes.filter(node => !membership.has(node.id)), ...(graph.containers ?? [])];
+    return [...graph.nodes.filter(node => node.kind !== 'function' && !membership.has(node.id)), ...(graph.containers ?? [])];
 }
 
 export function sequenceProblem(edges: readonly SequenceEdge[], rootIds: ReadonlySet<string>) {

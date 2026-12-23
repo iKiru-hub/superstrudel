@@ -4,18 +4,22 @@ import { installArrangementEditor } from './arrangement-editor.js';
 import './style.css';
 import { hasSoloParts, partIsAudible } from './part-mix.js';
 import { basicSetup, EditorView } from 'codemirror';
-import { javascript } from '@codemirror/lang-javascript';
-import { syntaxHighlighting } from '@codemirror/language';
+import { acceptCompletion, closeCompletion, completionStatus, moveCompletionSelection } from '@codemirror/autocomplete';
+import type { CompletionContext } from '@codemirror/autocomplete';
+import { functionDeclaration, functionName, referencesFunction, renameFunctionReferences } from './function-nodes.js';
+import { javascript, javascriptLanguage } from '@codemirror/lang-javascript';
+import { syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { classHighlighter } from '@lezer/highlight';
 import { getCM, vim, Vim } from '@replit/codemirror-vim';
 import { Environment } from './lib.js';
 import type { Node as Part } from './graphing.js';
-import { buildComposition, maximumBpm, minimumBpm, parseProject, serialize } from './composition.js';
+import { buildComposition, maximumBpm, minimumBpm, parseProject, parseProjectJson, serialize } from './composition.js';
 import type { Project } from './composition.js';
 import { message, Transport } from './audio.js';
 import { PartVisuals } from './part-visuals.js';
 import { installSoundsBrowser } from './sounds-browser.js';
 import { instruments } from './instruments.js';
+import { percussionSounds } from './drum-kit.js';
 import { appearance, isTheme, partTint, restoreAppearance, setAppearance } from './themes.js';
 import type { ThemeName, ColorMode } from './themes.js';
 import { liveHighlights, showLiveRanges } from './live-highlights.js';
@@ -90,12 +94,43 @@ function cameraSnapshot() {
     }
     return state;
 }
+function applyFunctionDraft(graph: Project['graph'], node: Project['graph']['nodes'][number], code: string) {
+    const name = functionName(code);
+    const previous = node.name;
+    node.notes[0] = { title: `ƒ ${previous}`, content: code };
+    if (!name || name === previous) return '';
+    if (graph.nodes.some(other => other !== node && other.kind === 'function' &&
+        functionName(other.notes[0]?.content ?? '') === name)) {
+        return `${name} is already defined by another function node.`;
+    }
+
+    const edits: { note: { content: string }; content: string }[] = [];
+    for (const target of graph.nodes) {
+        const note = target.notes[0];
+        if (!note) continue;
+        try {
+            const updated = renameFunctionReferences(note.content, previous, name,
+                target.kind === 'function' ? 'function' : 'part', target === node);
+            if (updated !== note.content) edits.push({ note, content: updated });
+        } catch (error) {
+            return `${target.name} · ${message(error)}`;
+        }
+    }
+    for (const { note, content } of edits) note.content = content;
+    node.name = name;
+    node.notes[0].title = `ƒ ${name}`;
+    return '';
+}
+
 function snapshot(): Project {
     const graph = environment.graph.snapshot();
     const node = graph.nodes.find(node => node.id === editing);
     if (node?.notes[0]) {
-        node.name = input('part-name').value.trim() || node.name;
-        node.notes[0] = { title: node.name, content: draft };
+        if (node.kind === 'function') applyFunctionDraft(graph, node, draft);
+        else {
+            node.name = input('part-name').value.trim() || node.name;
+            node.notes[0] = { title: node.name, content: draft };
+        }
     }
     return { graph, setup: editing === 'setup' ? draft : setup, bpm, camera: cameraSnapshot() };
 }
@@ -108,10 +143,55 @@ function syncStatus() {
     return current;
 }
 
+const functionCompletions = javascriptLanguage.data.of({
+    autocomplete(context: CompletionContext) {
+        let node = syntaxTree(context.state).resolveInner(context.pos, -1);
+        for (;;) {
+            if (['LineComment', 'BlockComment', 'String', 'TemplateString', 'PropertyName'].includes(node.name)) return null;
+            if (!node.parent) break;
+            node = node.parent;
+        }
+        const word = context.matchBefore(/[\w$]*/);
+        if (!word || word.from === word.to && !context.explicit) return null;
+        const names = new Set(environment.graph.nodes.filter(part => part.kind === 'function')
+            .flatMap(part => functionName(part.notes[0]?.content ?? '') ?? []));
+        return names.size ? { from: word.from, options: [...names].map(label => ({ label, type: 'function', detail: 'Function node' })) } : null;
+    },
+});
+
+function updateFunctionEditor(part: Part) {
+    const status = element('function-status');
+    let name = part.name;
+    status.textContent = '';
+    try {
+        name = functionDeclaration(draft);
+        if (name !== part.name) {
+            const graph = environment.graph.snapshot();
+            const node = graph.nodes.find(candidate => candidate.id === part.id)!;
+            status.textContent = applyFunctionDraft(graph, node, draft);
+        }
+    } catch (error) {
+        status.textContent = message(error);
+    }
+    element('editor-title').textContent = `ƒ ${name}`;
+    const list = element('function-callers');
+    list.replaceChildren();
+    for (const caller of environment.graph.nodes) {
+        if (caller === part || !caller.notes[0] ||
+            !referencesFunction(caller.notes[0].content, part.name, caller.kind === 'function')) continue;
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.textContent = caller.kind === 'function' ? `ƒ ${caller.name}` : caller.name;
+        item.onclick = () => openEditor(caller);
+        list.append(item);
+    }
+    if (!list.childElementCount) list.textContent = 'No callers yet.';
+}
+
 function openEditor(part?: Part) {
     closeEditor();
     if (part && !part.notes[0]) {
-        part.addNote('', part.name);
+        part.addNote('', part.kind === 'function' ? `ƒ ${part.name}` : part.name);
         environment.showPart(part);
         environment.recordEdit();
     }
@@ -121,18 +201,30 @@ function openEditor(part?: Part) {
     input('part-name').value = part?.name ?? '';
     input('part-name').readOnly = true;
     editorJumpPending = false;
-    element('part-fields').hidden = !part;
+    const helper = part?.kind === 'function';
+    element('part-fields').hidden = !part || helper;
+    element('function-fields').hidden = !helper;
     button('remove-part').hidden = !part;
+    button('remove-part').textContent = helper ? 'Delete function' : 'Delete part';
     element('editor-title').textContent = part ? 'Edit part' : 'Shared setup';
     element('editor-hint').textContent = part ? 'Vim · ._spectrum() on card · .spectrum() below' : 'Helpers and sample loading';
+    if (helper) {
+        element('editor-hint').textContent = 'Call this function by name from any part.';
+        updateFunctionEditor(part);
+    }
     element('editor-panel').hidden = false;
     environment.setEditorOpen(true);
     editor = new EditorView({
         doc: draft,
         parent: element('code-editor'),
         extensions: [vim(), basicSetup, javascript(), syntaxHighlighting(classHighlighter), liveHighlights, EditorView.lineWrapping,
+            ...(part && !helper ? [functionCompletions] : []),
             EditorView.contentAttributes.of({ 'aria-label': part ? `${part.name} Strudel code` : 'Shared Strudel setup' }),
-            EditorView.updateListener.of(update => { if (update.docChanged) { draft = update.state.doc.toString(); highlightKey = ''; } }),
+            EditorView.updateListener.of(update => { if (update.docChanged) {
+                draft = update.state.doc.toString();
+                highlightKey = '';
+                if (helper) updateFunctionEditor(part);
+            } }),
         ],
     });
     editor.focus();
@@ -141,7 +233,28 @@ function closeEditor(focus = false) {
     if (editing === 'setup') setup = draft;
     else if (editing) {
         const part = byId(editing);
-        if (part?.notes[0]) {
+        if (part?.notes[0] && part.kind === 'function') {
+            if (part.notes[0].content !== draft || functionName(draft) !== part.name) {
+                const graph = environment.graph.snapshot();
+                const node = graph.nodes.find(candidate => candidate.id === part.id)!;
+                const error = applyFunctionDraft(graph, node, draft);
+                for (const next of graph.nodes) {
+                    const target = byId(next.id);
+                    const note = next.notes[0];
+                    if (!target?.notes[0] || !note) continue;
+                    if (target.name !== next.name) {
+                        target.name = next.name;
+                        target.toggleNodeName(target.isNameVisible);
+                    }
+                    if (target.notes[0].content !== note.content || target.notes[0].title !== note.title) {
+                        target.notes[0].updateContent(note.content, note.title);
+                    }
+                }
+                environment.graph.updateEdges();
+                environment.recordEdit();
+                if (error) notify(error, true);
+            }
+        } else if (part?.notes[0]) {
             const name = input('part-name').value.trim() || part.name;
             if (part.name !== name || part.notes[0].content !== draft) {
                 if (part.notes[0].content !== draft) part.partDisplay = 'code';
@@ -162,25 +275,28 @@ function closeEditor(focus = false) {
     environment.setEditorOpen(false);
     if (focus) scene.focus();
 }
-function addPart(atCursor = false) {
+function addPart(atCursor = false, kind?: 'function') {
     closeEditor();
     const camera = environment.cameraState;
     const position = atCursor && environment.ux.mousePosition ? [...environment.ux.mousePosition] : [...camera.flat.target];
     const offsetAxis = camera.plane === 'yz' ? 1 : 0;
     const used = new Set(environment.graph.nodes.map(node => node.name));
     let number = 1;
-    while (used.has(`Part ${number}`)) number++;
+    const label = kind ? 'effect' : 'Part ';
+    while (used.has(`${label}${number}`)) number++;
+    const name = `${label}${number}`;
+    const code = kind ? `const ${name} = x => x.room(0.5)` : 'note("c4 eb4 g4").s("sine").gain(.25)';
     let part: Part | undefined;
     for (let attempt = 0; attempt < 30 && !part; attempt++) {
-        part = environment.addPart(position, `Part ${number}`, 'note("c4 eb4 g4").s("sine").gain(.25)');
+        part = environment.addPart(position, name, code, kind);
         position[offsetAxis] += 20;
     }
     if (!part) { notify('Move the cursor to a free spot and try again.', true); return; }
     openEditor(part);
-    input('part-name').select();
+    if (!kind) input('part-name').select();
 }
 function togglePartMix(part: Part, key: 'muted' | 'solo') {
-    if (!part.notes.length) return;
+    if (part.kind === 'function' || !part.notes.length) return;
     part[key] = !part[key];
     environment.recordEdit();
     renderParts();
@@ -208,7 +324,7 @@ function applyMix() {
 
 function renderParts() {
     const nodes = environment.graph.nodes.filter(node => node.notes.length);
-    const fingerprint = JSON.stringify(nodes.map(node => [node.id, node.name, node.savedColor]));
+    const fingerprint = JSON.stringify(nodes.map(node => [node.id, node.name, node.kind, node.savedColor]));
     if (fingerprint !== listFingerprint) {
         listFingerprint = fingerprint;
         partRows.clear();
@@ -222,12 +338,13 @@ function renderParts() {
             title.textContent = node.name;
             title.title = `Edit ${node.name}`;
             const dot = document.createElement('span');
-            dot.className = 'part-dot';
+            dot.className = node.kind === 'function' ? 'function-badge' : 'part-dot';
+            if (node.kind === 'function') dot.textContent = 'ƒ';
             dot.style.setProperty('--part-color', partTint(node.savedColor));
             title.prepend(dot);
             title.onclick = () => { const part = byId(node.id); if (part) openEditor(part); };
             row.append(title);
-            for (const [key, label] of [['muted', 'Mute'], ['solo', 'Solo']] as const) {
+            for (const [key, label] of node.kind === 'function' ? [] : [['muted', 'Mute'], ['solo', 'Solo']] as const) {
                 const toggle = document.createElement('button');
                 toggle.className = 'part-toggle';
                 toggle.textContent = label[0];
@@ -251,12 +368,13 @@ function renderParts() {
     }
     const playing = new Set(transport.events.filter(event => event.time <= transport.time && event.time > transport.time - .2).map(event => event.id));
     const mutedMembers = environment.graph.mutedStackMembers();
-    const stackIsAudible = (node: Part) => !mutedMembers.has(node.index);
+    const stackIsAudible = (node: Part) => node.kind !== 'function' && !mutedMembers.has(node.index);
     const soloActive = hasSoloParts(nodes.filter(stackIsAudible));
     for (const node of nodes) {
         const row = partRows.get(node.id)!;
         const audible = stackIsAudible(node) && partIsAudible(node, soloActive);
         row.classList.toggle('selected', environment.graph.state.selected.includes(node.index));
+        if (node.kind === 'function') continue;
         row.classList.toggle('muted', node.muted);
         row.classList.toggle('dimmed', !audible);
         row.classList.toggle('sounding', visualEnabled && audible && playing.has(node.id));
@@ -304,19 +422,23 @@ async function api<T>(name = '', options?: RequestInit): Promise<T> {
 }
 function fileName(value: string) {
     const name = value.trim();
-    return name.endsWith('.strudel.js') ? name : `${name}.strudel.js`;
+    return name.endsWith('.strudel.js') || name.endsWith('.json') ? name : `${name}.strudel.js`;
 }
 async function save(name = filename) {
     if (!name) { await filePrompt('save'); return; }
     if (busy) return;
-    const source = serialize(snapshot());
+    const project = snapshot();
+    const source = serialize(project);
+    const body = name.endsWith('.json')
+        ? JSON.stringify({ ...project, graph: { ...project.graph, selected: [] } }, null, 2) + '\n'
+        : source;
     busy = true;
     button('save').disabled = true;
     try {
         const writingCurrent = name === filename && revision;
         const headers = new Headers({ 'Content-Type': 'text/plain' });
         headers.set(writingCurrent ? 'If-Match' : 'If-None-Match', writingCurrent ? revision : '*');
-        const result = await api<{ revision: string }>(name, { method: 'PUT', headers, body: source });
+        const result = await api<{ revision: string }>(name, { method: 'PUT', headers, body });
         filename = name;
         revision = result.revision;
         saved = source;
@@ -342,57 +464,92 @@ function loadProject(project: Project, name = '', hash = '', diskSource?: string
     scene.focus();
 }
 function confirmReplace() { return serialize(snapshot()) === saved || confirm('Replace this composition and discard unsaved changes?'); }
+const fileDialog = dialog('file-dialog');
+for (const cancel of fileDialog.querySelectorAll<HTMLButtonElement>('[data-file-cancel]')) {
+    cancel.onclick = () => fileDialog.close();
+}
+
 async function filePrompt(mode: 'open' | 'save') {
-    if (busy || dialog('file-dialog').open) return;
-    const modal = dialog('file-dialog');
+    if (busy || fileDialog.open) return;
+    const modal = fileDialog;
+    const form = modal.querySelector('form')!;
     const name = input('file-name');
     const error = element('file-error');
     const list = element('file-list');
+    const submit = button('file-submit');
+    const request = new AbortController();
+    modal.addEventListener('close', () => request.abort(), { once: true });
+    let candidates: string[] = [];
+    let cycling = false;
     error.textContent = '';
     list.replaceChildren();
     element('file-title').textContent = mode === 'open' ? 'Open composition' : 'Save composition as';
-    button('file-submit').textContent = mode === 'open' ? 'Open' : 'Save';
+    submit.textContent = mode === 'open' ? 'Open' : 'Save';
+    submit.disabled = false;
     name.value = mode === 'save' ? filename.replace(/\.strudel\.js$/, '') || 'composition' : '';
+    name.placeholder = mode === 'open' ? 'Tab to cycle through files' : '';
     name.required = true;
+    name.oninput = () => { cycling = false; };
+    name.onkeydown = event => {
+        if (mode !== 'open' || event.key !== 'Tab' || (!cycling && name.value.trim()) ||
+            !candidates.length || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        const index = candidates.indexOf(name.value);
+        const step = event.shiftKey ? -1 : 1;
+        const next = index === -1 ? (event.shiftKey ? candidates.length - 1 : 0)
+            : (index + step + candidates.length) % candidates.length;
+        name.value = candidates[next];
+        name.select();
+        cycling = true;
+    };
     modal.showModal();
     name.select();
     if (mode === 'open') {
-        api<string[]>().then(files => {
-            if (!modal.open || button('file-submit').textContent !== 'Open') return;
-            if (!files.length) list.textContent = 'No compositions saved yet.';
+        api<string[]>('', { signal: request.signal }).then(files => {
+            if (request.signal.aborted || !modal.open) return;
+            candidates = files;
+            if (!files.length) list.textContent = 'No valid compositions found.';
             for (const file of files) {
                 const item = document.createElement('button');
                 item.type = 'button'; item.textContent = file.replace(/\.strudel\.js$/, '');
-                item.onclick = () => { name.value = file; name.focus(); };
+                item.onclick = () => { name.value = file; cycling = true; name.focus(); };
                 list.append(item);
             }
-        }).catch(reason => { error.textContent = message(reason); });
+        }).catch(reason => {
+            if (!request.signal.aborted) error.textContent = message(reason);
+        });
     }
-    button('file-submit').onclick = async event => {
+    form.onsubmit = async event => {
         event.preventDefault();
-        if (!name.reportValidity() || busy) return;
+        if (submit.disabled || busy) return;
         error.textContent = '';
-        button('file-submit').disabled = true;
+        submit.disabled = true;
         try {
             const requested = fileName(name.value);
             if (mode === 'save') await save(requested);
             else {
-                const file = await api<{ source: string; revision: string }>(requested);
-                const project = parseProject(file.source);
+                const file = await api<{ source: string; revision: string }>(requested, { signal: request.signal });
+                if (request.signal.aborted || !modal.open) return;
+                const project = requested.endsWith('.json') ? parseProjectJson(file.source) : parseProject(file.source);
                 if (!confirmReplace()) return;
                 loadProject(project, requested, file.revision);
                 notify(`Opened ${requested}`);
             }
+            if (request.signal.aborted || !modal.open) return;
             modal.close();
             if (editor) editor.focus(); else scene.focus();
-        } catch (reason) { error.textContent = message(reason); }
-        finally { button('file-submit').disabled = false; }
+        } catch (reason) {
+            if (!request.signal.aborted) error.textContent = message(reason);
+        } finally {
+            if (!request.signal.aborted) submit.disabled = false;
+        }
     };
 }
 function saveAction() { void save().catch(error => notify(message(error), true)); }
 const instrumentHelp = element('help-instruments');
 for (const [label, snippet] of [
     ...Object.entries(instruments).map(([name, instrument]) => [instrument.label, `s("${name}")`]),
+    ...Object.entries(percussionSounds).map(([name, sound]) => [sound.label, `s("${name}")`]),
     ['303 square wave', 's("tb303:1")'],
     ['Roland TR-909', '.bank("RolandTR909")'],
 ]) {
@@ -450,6 +607,7 @@ button('new').onclick = () => {
     notify('New composition');
 };
 button('add').onclick = () => addPart();
+button('add-function').onclick = () => addPart(false, 'function');
 button('setup').onclick = () => openEditor();
 button('remove-part').onclick = () => {
     const part = editing && byId(editing);
@@ -490,7 +648,7 @@ button('download').onclick = () => {
     const url = URL.createObjectURL(new Blob([serialize(snapshot())], { type: 'text/javascript' }));
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = filename || 'composition.strudel.js';
+    anchor.download = filename.replace(/\.json$/, '.strudel.js') || 'composition.strudel.js';
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -506,6 +664,7 @@ input('bpm').onchange = () => {
 };
 environment.onSequenceLinkMessage = notify;
 environment.onAddPart = () => addPart(true);
+environment.onAddFunction = () => addPart(true, 'function');
 environment.onEditPart = openEditor;
 environment.onTogglePartMix = togglePartMix;
 environment.onSaveProject = saveAction;
@@ -525,6 +684,7 @@ Vim.defineEx('write', 'w', cm => {
     else saveAction();
 });
 Vim.defineEx('edit', 'e', () => void filePrompt('open'));
+Vim.defineEx('load', 'l', () => void filePrompt('open'));
 const partName = input('part-name');
 let editorJumpPending = false;
 partName.onpointerdown = () => { partName.readOnly = false; };
@@ -541,10 +701,22 @@ element('editor-panel').addEventListener('keydown', event => {
         if (event.key === 'Enter') { handled(); partName.readOnly = true; }
         return;
     }
-    const controls = [button('close-editor'), partName, code, button('remove-part'), button('done')]
+    const controls = [button('close-editor'), partName, code, ...element('function-callers').querySelectorAll('button'), button('remove-part'), button('done')]
         .filter(control => !control.closest('[hidden]') && !control.matches(':disabled'));
     if (inCode) {
         editorJumpPending = false;
+        if (completionStatus(editor.state) === 'active') {
+            if (event.key === 'Enter' || event.key === 'Tab' && !event.shiftKey) {
+                handled();
+                acceptCompletion(editor);
+                return;
+            }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                handled();
+                moveCompletionSelection(event.key === 'ArrowDown')(editor);
+                return;
+            }
+        }
         const state = getCM(editor)?.state.vim;
         if (event.key !== 'Tab' || state?.insertMode || state?.visualMode || editor.dom.querySelector('.cm-vim-panel')) return;
         const adjacent = controls[controls.indexOf(code) + (event.shiftKey ? -1 : 1)];
@@ -585,6 +757,10 @@ window.addEventListener('keydown', event => {
     } else if (event.key === 'Escape' && editor && !event.repeat) {
         if (event.target === partName && !partName.readOnly) {
             partName.readOnly = true;
+            event.preventDefault(); event.stopPropagation();
+            return;
+        }
+        if (editor.hasFocus && completionStatus(editor.state) === 'active' && closeCompletion(editor)) {
             event.preventDefault(); event.stopPropagation();
             return;
         }

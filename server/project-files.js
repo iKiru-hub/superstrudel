@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, rename, unlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 
 const limit = 2 * 1024 * 1024;
-const namePattern = /^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,80}\.strudel\.js$/u;
+const namePattern = /^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,80}\.(?:strudel\.js|json)$/u;
 const etag = data => `"${createHash('sha256').update(data).digest('hex')}"`;
 
 async function read(path) {
@@ -24,7 +24,7 @@ async function read(path) {
     } finally { await handle.close(); }
 }
 
-export function projectFiles(directory) {
+export function projectFiles(directory, validate) {
     const locks = new Map();
     async function middleware(req, res, next) {
         const url = new URL(req.url, 'http://localhost');
@@ -44,9 +44,18 @@ export function projectFiles(directory) {
             const name = url.searchParams.get('name');
             if (!name && req.method === 'GET') {
                 const files = await readdir(directory, { withFileTypes: true });
-                return reply(200, files.filter(file => file.isFile() && namePattern.test(file.name)).map(file => file.name).sort());
+                const valid = [];
+                for (const file of files) {
+                    if (!file.isFile() || !namePattern.test(file.name)) continue;
+                    try {
+                        const source = await read(join(directory, file.name));
+                        validate(file.name, source.toString('utf8'));
+                        valid.push(file.name);
+                    } catch { /* Invalid and unreadable files cannot be opened. */ }
+                }
+                return reply(200, valid.sort());
             }
-            if (!name || !namePattern.test(name)) return reply(400, { error: 'Use a simple composition filename ending in .strudel.js.' });
+            if (!name || !namePattern.test(name)) return reply(400, { error: 'Use a simple composition filename ending in .strudel.js or .json.' });
             const path = join(directory, name);
             if (req.method === 'GET') {
                 const data = await read(path);
@@ -67,7 +76,7 @@ export function projectFiles(directory) {
                 chunks.push(chunk);
             }
             const data = Buffer.concat(chunks);
-            if (!data.toString('utf8').startsWith('// Superstrudel v1 ')) return reply(400, { error: 'Invalid composition format.' });
+            validate(name, data.toString('utf8'));
             const previous = locks.get(name);
             const save = async () => {
                 const current = await read(path).catch(error => { if (error.code !== 'ENOENT') throw error; });

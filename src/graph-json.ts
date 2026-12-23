@@ -13,6 +13,7 @@ export type GraphJson = {
     nodes: {
         id: string;
         name: string;
+        kind?: 'function';
         muted?: boolean;
         solo?: boolean;
         cycles?: number;
@@ -97,6 +98,7 @@ export function parseGraphJson(json: string | unknown): GraphJson {
         check(strings(c.nodes) && new Set(c.nodes).size === c.nodes.length && c.nodes.every((id: string) => nodeIds.has(id)), `${c.id}.nodes`);
     }
     for (const node of d.nodes) {
+        check(node.kind === undefined || node.kind === 'function', `${node.id}.kind`);
         check(node.cycles === undefined || validCycles(node.cycles), `${node.id}.cycles`);
         check(node.muted === undefined || typeof node.muted === 'boolean', `${node.id}.muted`);
         check(node.solo === undefined || typeof node.solo === 'boolean', `${node.id}.solo`);

@@ -220,3 +220,37 @@ test('event displays keep different drum sounds and parts on separate lanes', as
         ['drums', 'bb'], ['drums', 'hh'], ['bass', 'C3'], ['keys', 'C3'],
     ]);
 });
+
+test('function nodes share scope with parts and round-trip even with an invalid draft', async () => {
+    const { functionName, referencesFunction } = await import('../src/function-nodes.ts');
+    const original = project();
+    const [bass] = original.graph.nodes;
+    const helper = {
+        ...structuredClone(bass), id: 'fx', name: 'effect1', kind: 'function',
+        notes: [{ title: 'ƒ effect1', content: 'const effect1 = x => x.room(0.5)' }],
+    };
+    bass.notes[0].content = 'effect1(note("c3"))';
+    original.graph.nodes.push(helper);
+    assert.equal(functionName(helper.notes[0].content), 'effect1');
+    assert.equal(referencesFunction(bass.notes[0].content, 'effect1'), true);
+    assert.equal(referencesFunction('s("effect1").effect1()', 'effect1'), false);
+    const compiled = buildComposition(original);
+    assert.equal(compiled.ranges.length, 2);
+    assert.equal(compiled.functionRanges.length, 1);
+    assert.ok(compiled.source.indexOf('const effect1') < compiled.source.indexOf('const __ss_part_0'));
+    assert.deepEqual(parseProject(serialize(original)), original);
+    helper.notes[0].content = 'const effect1 = (';
+    assert.deepEqual(parseProject(serialize(original)), original);
+});
+
+test('function rename updates shared references and preserves local bindings and property names', async () => {
+    const { renameFunctionReferences } = await import('../src/function-nodes.ts');
+    const code = 'const layer = x => effect1(x).stack(((effect1) => effect1(x))(other), ({effect1}).effect1(x)) // effect1';
+    const renamed = renameFunctionReferences(code, 'effect1', 'bright', 'function');
+    assert.equal(renamed, 'const layer = x => bright(x).stack(((effect1) => effect1(x))(other), ({effect1: bright}).effect1(x)) // effect1');
+    assert.equal(renameFunctionReferences('effect1(s("effect1"))', 'effect1', 'bright', 'part'), 'bright(s("effect1"))');
+    assert.equal(renameFunctionReferences('const bright = x => effect1(x)', 'effect1', 'bright', 'function', true),
+        'const bright = x => bright(x)');
+    assert.throws(() => renameFunctionReferences('(bright => effect1(s("hh")))(other)', 'effect1', 'bright', 'part'), /scope/);
+    assert.throws(() => renameFunctionReferences('effect1(', 'effect1', 'bright', 'part'), /Fix this code/);
+});

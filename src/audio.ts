@@ -1,3 +1,4 @@
+import { functionDeclaration } from './function-nodes.js';
 import { analysers, analysersData, getSampleBuffer, getSampleInfo, getSuperdoughAudioController, initAudio, initStrudel, samples, soundMap, superdough, transpiler, webaudioOutput } from '@strudel/web';
 import { buildComposition } from './composition.js';
 import type { Project } from './composition.js';
@@ -163,7 +164,18 @@ export class Transport {
         const generation = ++this.generation;
         const runtime = await this.unlockAudio();
         if (generation !== this.generation) return false;
-        const { source, ranges, setupRange } = buildComposition(project, true);
+        const { source, ranges, functionRanges, setupRange } = buildComposition(project, true);
+        const names = new Set<string>();
+        for (const range of functionRanges) {
+            try {
+                const name = functionDeclaration(source.slice(range.start, range.end));
+                if (names.has(name)) throw new Error(`${name} is already defined by another function node.`);
+                if (name !== range.title) throw new Error(`The rename to ${name} is incomplete. Reopen this function to check its callers.`);
+                names.add(name);
+            } catch (error) {
+                throw new Error(`ƒ ${range.title} · ${message(error)}`);
+            }
+        }
         let cps = project.bpm / 240;
         const setTempo = (value: number) => {
             if (!Number.isFinite(value) || value <= 0) throw new Error('Tempo must be a positive number.');
@@ -180,7 +192,7 @@ export class Transport {
         try { compiled = transpiler(playbackSource).output; }
         catch (error) {
             const position = (error as { pos?: number }).pos;
-            const range = ranges.find(r => position !== undefined && position >= r.start && position <= r.end + 4);
+            const range = [...functionRanges, ...ranges].find(r => position !== undefined && position >= r.start && position <= r.end + 4);
             if (range) {
                 const line = source.slice(range.start, Math.min(position!, range.end)).split('\n').length;
                 throw new Error(`${range.title}, line ${line} · ${message(error).replace(/ \(\d+:\d+\)$/, '')}`);
@@ -188,7 +200,7 @@ export class Transport {
             throw error;
         }
         // Strudel programs are JavaScript. Evaluation starts only from the user's transport action.
-        const run = Function('setcps', 'setcpm', '__ss_tag', `"use strict"; return (async () => {\n${compiled}\n})();`);
+        const run = Function('setcps', 'setcpm', '__ss_tag', '__ss_function', `"use strict"; return (async () => {\n${compiled}\n})();`);
         const tag = (createPattern: () => Pattern, index: number) => {
             const range = ranges[index];
             let pattern: Pattern;
@@ -200,7 +212,19 @@ export class Transport {
                 return value;
             });
         };
-        const pattern = await run(setTempo, (cpm: number) => setTempo(cpm / 60), tag);
+        const namedFunction = (index: number, create: () => unknown) => {
+            const fail = (error: unknown) => new Error(`ƒ ${functionRanges[index].title} · ${message(error)}`);
+            let fn: unknown;
+            try { fn = create(); }
+            catch (error) { throw fail(error); }
+            if (typeof fn !== 'function') throw fail('The declaration must define a function.');
+            const call = fn;
+            return function (this: unknown, ...args: unknown[]) {
+                try { return Reflect.apply(call, this, args); }
+                catch (error) { throw fail(error); }
+            };
+        };
+        const pattern = await run(setTempo, (cpm: number) => setTempo(cpm / 60), tag, namedFunction);
         if (generation !== this.generation) return false;
         if (typeof pattern?.query !== 'function') throw new Error('The composition must return a Strudel pattern.');
         // Query a short span before swapping to catch lazy mini-notation errors.

@@ -1,4 +1,5 @@
 import { message } from './audio.js';
+import { percussionSounds } from './drum-kit.js';
 import { instrumentFor } from './instruments.js';
 import type { Transport } from './audio.js';
 
@@ -18,11 +19,12 @@ export function installSoundsBrowser(transport: Transport) {
         const results = sounds.filter(sound => {
             const tr909 = sound.name.startsWith('rolandtr909_');
             const instrument = instrumentFor(sound.name);
-            const text = [sound.name, instrument?.label, ...(instrument?.tags ?? []), tr909 ? 'Roland TR-909' : '']
+            const percussion = percussionSounds[sound.name];
+            const text = [sound.name, instrument?.label, percussion?.label, ...(percussion?.variantNames ?? []), ...(instrument?.tags ?? []), tr909 ? 'Roland TR-909' : '']
                 .join(' ').toLowerCase();
             return text.includes(find) &&
                 (filter.value === 'all' || filter.value === sound.type || filter.value === 'tr909' && tr909 ||
-                    filter.value === 'instrument' && instrument || filter.value === 'club' && instrument?.tags?.length);
+                    filter.value === 'percussion' && percussion || filter.value === 'instrument' && instrument || filter.value === 'club' && instrument?.tags?.length);
 
         });
         rows.replaceChildren();
@@ -32,7 +34,8 @@ export function installSoundsBrowser(transport: Transport) {
             const name = document.createElement('code');
             const detail = document.createElement('small');
             const instrument = instrumentFor(sound.name);
-            detail.textContent = instrument?.label ?? sound.type;
+            const percussion = percussionSounds[sound.name];
+            detail.textContent = instrument?.label ?? percussion?.label ?? sound.type;
             const play = document.createElement('button');
             play.type = 'button';
             play.textContent = '▶ Preview';
@@ -40,7 +43,7 @@ export function installSoundsBrowser(transport: Transport) {
             const variant = document.createElement('select');
             variant.setAttribute('aria-label', `Variant for ${sound.name}`);
             for (let i = 0; i < sound.variants; i++) {
-                variant.add(new Option(instrument?.variantNames?.[i] ?? String(i), String(i)));
+                variant.add(new Option(instrument?.variantNames?.[i] ?? percussion?.variantNames[i] ?? String(i), String(i)));
             }
             const snippet = () => `${instrument?.previewNote ? `note("${instrument.previewNote}").` : ''}s("${sound.name}${variant.value !== '0' ? `:${variant.value}` : ''}")`;
             const code = document.createElement('div');

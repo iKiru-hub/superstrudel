@@ -124,6 +124,7 @@ export class Environment {
     public onEditVisualLink?: (id: string) => void;
     public onSequenceLinkMessage?: (message: string, error?: boolean) => void;
     public onAddPart?: () => void;
+    public onAddFunction?: () => void;
     public onEditPart?: (node: G.Node) => void;
     public onTogglePartMix?: (node: G.Node, key: 'muted' | 'solo') => void;
     public onSaveProject?: () => void;
@@ -322,10 +323,11 @@ export class Environment {
         this.ux.setUxState('node-visual');
     }
 
-    public addPart(position: number[], name: string, source: string) {
+    public addPart(position: number[], name: string, source: string, kind?: 'function') {
         if (!this.graph.addNode(position, name)) return;
         const node = this.graph.nodes.at(-1)!;
-        node.addNote(source, name);
+        node.kind = kind;
+        node.addNote(source, kind === 'function' ? `ƒ ${name}` : name);
         this.setLook(node.index, 'note');
         this.recordEdit();
         return node;
@@ -460,7 +462,7 @@ export class Environment {
         this.pendingVisualLink = undefined;
         const part = this.partAtArrangementCursor(camera, pointer);
         const stack = part ? undefined : this.sequenceTarget(camera, mouseMode);
-        if (part?.notes.length) this.pendingVisualLink = { input: { source: part.id, kind: 'part' }, remove };
+        if (part?.kind !== 'function' && part?.notes.length) this.pendingVisualLink = { input: { source: part.id, kind: 'part' }, remove };
         else if (stack && 'nodeIndices' in stack) this.pendingVisualLink = { input: { source: stack.id, kind: 'stack' }, remove };
         if (this.pendingVisualLink) {
             const source = this.graph.visualSource(this.pendingVisualLink.input);
@@ -506,7 +508,7 @@ export class Environment {
         if (node) {
             const stack = this.graph.stackForPart(node.index);
             if (stack) return stack;
-            if (node.notes.length) return node;
+            if (node.kind !== 'function' && node.notes.length) return node;
         }
         const stacks = this.graph.containers.filter(container => container.body.visible);
         if (!pointer) {
@@ -607,6 +609,7 @@ export class Environment {
         if (![0, 1, 2, 3].includes(features)) return false;
         // Selection order defines the direction: first is tail, second is head.
         const [tailIndex, headIndex] = this.graph.state.selected;
+        if ([tailIndex, headIndex].some(index => this.graph.nodes[index].kind === 'function')) return false;
         const body = this.graph.addEdge(
             { index: headIndex, arrow: features === 1 || features === 3 ? 'arrow' : 'none'  },
             { index: tailIndex, arrow: features === 2 || features === 3 ? 'arrow' : 'none' },
@@ -971,7 +974,7 @@ export class Environment {
         const inputs: VisualSource[] = [];
         for (const index of this.graph.state.selected) {
             const node = this.graph.nodes[index];
-            if (node?.notes.length) inputs.push({ kind: 'part', source: node.id });
+            if (node?.kind !== 'function' && node?.notes.length) inputs.push({ kind: 'part', source: node.id });
         }
         for (const id of this.selectedVisualStacks) {
             if (this.graph.visualSource({ kind: 'stack', source: id })) inputs.push({ kind: 'stack', source: id });
@@ -1088,6 +1091,8 @@ export class Environment {
                     this.onSaveProject?.();
                 } else if (code.arg2 === 'load') {
                     this.onOpenProject?.();
+                } else if (code.arg2 === 'add-function') {
+                    this.onAddFunction?.();
                 } else if (code.arg2 === 'add') {
                     this.onAddPart?.();
                 } else if (code.arg2 === 'zoomin' || code.arg2 === 'zoomout') {

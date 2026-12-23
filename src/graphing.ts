@@ -334,6 +334,7 @@ export class Node implements T.SelectableElement, T.LookableElement<T.NodeLook> 
     public muted = false;
     public cycles = 1;
     public solo = false;
+    public kind?: 'function';
     public partDisplay: T.PartDisplay = 'code';
     public faces: NodeFace[] = [];
     public media: NodeMedia[] = [];
@@ -677,6 +678,7 @@ export class Graph {
             format: 'threets', version: 1,
             nodes: this.nodes.map(node => ({
                 id: node.id, name: node.name,
+                ...(node.kind ? { kind: node.kind } : {}),
                 ...(node.muted ? { muted: true } : {}),
                 ...(node.cycles !== 1 ? { cycles: node.cycles } : {}),
                 ...(node.solo ? { solo: true } : {}),
@@ -735,6 +737,7 @@ export class Graph {
                 node.muted = saved.muted ?? false;
                 node.cycles = saved.cycles ?? 1;
                 node.solo = saved.solo ?? false;
+                node.kind = saved.kind;
                 node.partDisplay = saved.partDisplay ?? 'code';
                 saved.notes.forEach(note => node.addNote(note.content, note.title));
                 saved.faces.forEach(face => {
@@ -828,7 +831,7 @@ export class Graph {
     }
 
     public visualSource({ kind, source }: VisualSource) {
-        return kind === 'part' ? this.nodes.find(part => part.id === source)
+        return kind === 'part' ? this.nodes.find(part => part.id === source && part.kind !== 'function')
             : this.containers.find(stack => stack.id === source);
     }
 
@@ -884,7 +887,7 @@ export class Graph {
 
     public canStack(index: number) {
         const id = this.nodes[index].id;
-        return !this.stackForPart(index)
+        return this.nodes[index].kind !== 'function' && !this.stackForPart(index)
             && !this.sequenceEdges.some(edge => edge.from === id || edge.to === id);
     }
 

@@ -434,3 +434,12 @@ kbd { background: var(--hover); border-radius: 3px; padding: 1px 3px; }
 
 .part-key-hint { padding-top: 6px; border-top: 1px solid var(--line); }
 .editor-panel :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.part-actions { display: flex; gap: 2px; }
+.function-badge { color: var(--accent); font-weight: 700; }
+#function-fields { border-top: 1px solid var(--line); padding: 8px 11px; }
+#function-fields h3 { font-size: 12px; margin: 0 0 4px; }
+#function-status { margin: 0 0 6px; color: var(--danger); font-size: 12px; }
+#function-status:empty { display: none; }
+#function-callers { display: flex; gap: 4px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+#function-callers button { padding: 2px 6px; border-color: var(--line); }

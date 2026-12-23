@@ -28,7 +28,7 @@
     </div>
   </header>
   <aside class="parts panel" aria-label="Parts">
-    <div class="panel-title"><h1>Parts</h1><button id="add" title="Add a part (a a)">＋ Add</button></div>
+    <div class="panel-title"><h1>Parts</h1><div class="part-actions"><button id="add" title="Add a part (a a)">＋ Add</button><button id="add-function" title="Add a function (a f)" aria-label="Add function">＋ ƒ</button></div></div>
     <div id="part-list"></div>
     <div class="panel-footer"><button id="setup">Setup</button><button id="sounds" aria-haspopup="dialog">Sounds</button><button id="preview">Source</button></div>
   </aside>
@@ -38,6 +38,11 @@
       <label class="name-field">Name <input id="part-name" maxlength="80" autocomplete="off"></label>
     </div>
     <div id="code-editor"></div>
+    <div id="function-fields" hidden>
+      <p id="function-status" role="status"></p>
+      <h3>Callers</h3>
+      <div id="function-callers"></div>
+    </div>
     <div class="visual-key-hint part-key-hint"><kbd>Shift Tab</kbd> controls <kbd>j</kbd> <kbd>k</kbd> move <kbd>i</kbd> edit <kbd>q</kbd> close</div>
     <div class="panel-footer"><span id="editor-hint">Vim · i to insert</span><div><button id="remove-part">Delete part</button><button id="done">Done</button></div></div>
   </section>
@@ -46,7 +51,7 @@
     <div class="visual"><button id="visuals" aria-pressed="true" title="Show or hide event visualization">Events</button><canvas id="events" aria-label="Recent Strudel events"></canvas><span id="cycle">Stopped</span></div>
     <div class="scene-tools"><button id="open-visuals" title="Add and edit visual objects">Visuals</button><button id="arrangement" title="Edit stacks and sequences">Arrange</button><button id="view">2D</button></div>
   </footer>
-  <dialog id="file-dialog"><form method="dialog"><div class="panel-title"><h2 id="file-title">Open</h2><button value="cancel" aria-label="Close dialog">×</button></div><div id="file-list"></div><label id="file-name-label">Name <input id="file-name" autocomplete="off" maxlength="80"></label><p id="file-error" role="status"></p><div class="panel-footer"><button value="cancel">Cancel</button><button id="file-submit" value="confirm" class="primary">Confirm</button></div></form></dialog>
+  <dialog id="file-dialog"><form method="dialog"><div class="panel-title"><h2 id="file-title">Open</h2><button type="button" data-file-cancel aria-label="Close dialog">×</button></div><div id="file-list"></div><label id="file-name-label">Name <input id="file-name" autocomplete="off" maxlength="80"></label><p id="file-error" role="status"></p><div class="panel-footer"><button type="button" data-file-cancel>Cancel</button><button type="submit" id="file-submit" value="confirm" class="primary">Confirm</button></div></form></dialog>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <form method="dialog">
       <div class="panel-title"><h2 id="help-title">Keybindings</h2><button aria-label="Close keybindings" autofocus>×</button></div>
@@ -60,6 +65,7 @@
           <dt><kbd>z</kbd> <kbd>?</kbd></dt><dd>Toggle Zen mode or open this guide.</dd>
         </dl></section>
         <section><h3>Parts</h3><dl>
+          <dt><kbd>a f</kbd></dt><dd>Add a function node from the canvas in Normal mode. Use <kbd>v</kbd>, then <kbd>i</kbd> to edit it. Renaming its declaration updates its callers.</dd>
           <dt><kbd>a a</kbd> <kbd>v</kbd></dt><dd>Add at the cursor or select a card.</dd>
           <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, then toggle mute.</dd>
           <dt><kbd>v</kbd> <kbd>s</kbd></dt><dd>Select a card, then toggle solo.</dd>
@@ -103,7 +109,7 @@
           <dt><kbd>Ctrl/⌘ Enter</kbd></dt><dd>Play or apply edits.</dd>
           <dt><kbd>Ctrl/⌘ .</kbd></dt><dd>Stop playback.</dd>
           <dt><kbd>Ctrl/⌘ S</kbd> <kbd>:w</kbd></dt><dd>Save. Add Shift to the keyboard shortcut for Save as.</dd>
-          <dt><kbd>:e</kbd></dt><dd>Open from the Vim editor. Use <kbd>:l</kbd> on the canvas.</dd>
+          <dt><kbd>:e</kbd></dt><dd>Open a composition. Press <kbd>Tab</kbd> in an empty filename field to cycle through valid files, then <kbd>Enter</kbd> to open.</dd>
         </dl></section>
         <section><h3>Instruments</h3><dl id="help-instruments"></dl></section>
       </div>
@@ -183,7 +189,7 @@
     <form method="dialog"><div class="panel-title"><h2 id="sounds-title">Sounds</h2><button aria-label="Close sounds">×</button></div></form>
     <div class="sound-filters">
       <input id="sound-search" type="search" aria-label="Search sounds" placeholder="Search sounds">
-      <select id="sound-type" aria-label="Sound type"><option value="all">All sounds</option><option value="instrument">Instruments</option><option value="club">Acid / Techno / Hardcore</option><option value="sample">Samples</option><option value="synth">Synths</option><option value="tr909">Roland TR-909</option></select>
+      <select id="sound-type" aria-label="Sound type"><option value="all">All sounds</option><option value="instrument">Instruments</option><option value="club">Acid / Techno / Hardcore</option><option value="sample">Samples</option><option value="percussion">Percussion &amp; effects</option><option value="synth">Synths</option><option value="tr909">Roland TR-909</option></select>
     </div>
     <ul id="sound-list"></ul>
     <p id="sound-status" class="panel-footer" role="status">Loading sounds…</p>

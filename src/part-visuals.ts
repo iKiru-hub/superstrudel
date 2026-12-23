@@ -185,6 +185,7 @@ export class PartVisuals {
             latestEvents.set(event.id, event);
         }
         for (const part of parts) {
+            if (part.kind === 'function') continue;
             const text = part.id === draft?.id ? draft.text : part.notes[0]?.content;
             if (text === undefined) continue;
             let cached = this.directives.get(part);
