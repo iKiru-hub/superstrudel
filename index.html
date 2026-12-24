@@ -44,7 +44,7 @@
       <div id="function-callers"></div>
     </div>
     <div class="visual-key-hint part-key-hint"><kbd>Shift Tab</kbd> controls <kbd>j</kbd> <kbd>k</kbd> move <kbd>i</kbd> edit <kbd>q</kbd> close</div>
-    <div class="panel-footer"><span id="editor-hint">Vim · i to insert</span><div><button id="remove-part">Delete part</button><button id="done">Done</button></div></div>
+    <div class="panel-footer"><span id="editor-hint" aria-live="polite">Vim · i to insert</span><div><button id="remove-part">Delete part</button><button id="done">Done</button></div></div>
   </section>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <footer class="dock panel">
@@ -103,7 +103,7 @@
           <dt><kbd>i</kbd> <kbd>v</kbd></dt><dd>Enter Insert or Visual mode from Vim Normal mode.</dd>
           <dt><kbd>Shift Tab</kbd> <kbd>Tab</kbd></dt><dd>In Normal mode, move from code to the preceding or following widget control.</dd>
           <dt><kbd>j k</kbd> <kbd>gg</kbd> <kbd>G</kbd></dt><dd>Move between part editor controls or jump to the first or last control. Use <kbd>i</kbd> to edit the name or activate a button, and <kbd>q</kbd> to close.</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Return to Normal mode. Press again to close the editor.</dd>
+          <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd>Press twice in a row to close a part or function editor. The first press also returns to Vim Normal mode.</dd>
         </dl></section>
         <section><h3>Playback and files</h3><dl>
           <dt><kbd>Ctrl/⌘ Enter</kbd></dt><dd>Play or apply edits.</dd>

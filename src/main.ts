@@ -59,6 +59,7 @@ let revision = '';
 let saved = '';
 let editor: EditorView | undefined;
 let editing: string | 'setup' | undefined;
+let editorHintBeforeEscape: string | undefined;
 let draft = '';
 let highlightKey = '';
 let queued = false;
@@ -229,7 +230,14 @@ function openEditor(part?: Part) {
     });
     editor.focus();
 }
+function resetEditorEscape() {
+    if (editorHintBeforeEscape === undefined) return;
+    element('editor-hint').textContent = editorHintBeforeEscape;
+    editorHintBeforeEscape = undefined;
+}
+
 function closeEditor(focus = false) {
+    resetEditorEscape();
     if (editing === 'setup') setup = draft;
     else if (editing) {
         const part = byId(editing);
@@ -689,6 +697,7 @@ const partName = input('part-name');
 let editorJumpPending = false;
 partName.onpointerdown = () => { partName.readOnly = false; };
 partName.onblur = () => { partName.readOnly = true; };
+window.addEventListener('pointerdown', resetEditorEscape, { capture: true });
 
 element('editor-panel').addEventListener('keydown', event => {
     if (!editor || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -749,12 +758,23 @@ element('editor-panel').addEventListener('keydown', event => {
 }, { capture: true });
 
 window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') resetEditorEscape();
     if (event.isComposing || document.querySelector('dialog[open]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
         const action = event.key === 'Enter' ? () => void play() : event.key === '.' ? stop :
             event.key.toLowerCase() === 's' ? event.shiftKey ? () => void filePrompt('save') : saveAction : undefined;
         if (action) { event.preventDefault(); event.stopPropagation(); if (!event.repeat) action(); }
-    } else if (event.key === 'Escape' && editor && !event.repeat) {
+    } else if (event.key === 'Escape' && editor) {
+        if (event.repeat) {
+            event.preventDefault(); event.stopPropagation();
+            return;
+        }
+        const needsSecondEscape = editing !== 'setup' && editorHintBeforeEscape === undefined;
+        if (needsSecondEscape) {
+            const hint = element('editor-hint');
+            editorHintBeforeEscape = hint.textContent ?? '';
+            hint.textContent = 'Press Esc again to close';
+        }
         if (event.target === partName && !partName.readOnly) {
             partName.readOnly = true;
             event.preventDefault(); event.stopPropagation();
@@ -766,7 +786,7 @@ window.addEventListener('keydown', event => {
         }
         const vimState = getCM(editor)?.state.vim;
         if (editor.hasFocus && (vimState?.insertMode || vimState?.visualMode || editor.dom.querySelector('.cm-vim-panel'))) return;
-        closeEditor(true);
+        if (!needsSecondEscape) closeEditor(true);
         event.preventDefault(); event.stopPropagation();
     } else if (event.key === 'Escape' && event.target === scene && (environment.cancelVisualAction() || environment.cancelSequenceLink())) {
         event.preventDefault();
