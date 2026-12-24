@@ -23,6 +23,7 @@ export function installVisualEditor(environment: Environment, options: {
     const code = get('visual-link-code');
     const codeForm = get<HTMLFormElement>('visual-link-code-form');
     const status = get('visual-status');
+    const escapeHint = get('visual-escape-hint');
     const graph = environment.graph;
     let activeId: string | undefined;
     let editingLink: string | undefined;
@@ -33,7 +34,10 @@ export function installVisualEditor(environment: Environment, options: {
 
     function current() { return graph.visualObjects.find(visual => visual.id === activeId); }
 
+    function resetEscape() { escapeHint.textContent = ''; }
+
     function linkCode(link?: VisualLinkData) {
+        resetEscape();
         inputEditor?.destroy();
         inputEditor = undefined;
         editingLink = link?.id;
@@ -235,27 +239,42 @@ export function installVisualEditor(environment: Environment, options: {
         }
     }
 
+    dialog.addEventListener('pointerdown', resetEscape, { capture: true });
     dialog.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') resetEscape();
         if (event.isComposing || !(event.target instanceof HTMLElement)) return;
         const target = event.target;
         const handled = () => { event.preventDefault(); event.stopPropagation(); };
-        if (event.key === 'Escape' && event.repeat) { handled(); return; }
+        if (event.key === 'Escape') {
+            if (event.repeat) { handled(); return; }
+            const confirmed = !!escapeHint.textContent;
+            if (!confirmed) escapeHint.textContent = 'Press Esc again to close';
+            jumpPending = false;
+            if (inputEditor?.dom.contains(target)) {
+                const state = getCM(inputEditor)?.state.vim;
+                if (state?.insertMode || state?.visualMode || inputEditor.dom.querySelector('.cm-vim-panel')) return;
+            }
+            handled();
+            if (target === name && !name.readOnly) {
+                name.blur();
+                name.focus();
+            } else if (confirmed) {
+                if (editingLink) closeCode();
+                else dialog.close();
+            }
+            return;
+        }
         if (inputEditor?.dom.contains(target)) {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 handled();
                 codeForm.requestSubmit();
-            } else if (event.key === 'Escape') {
-                const state = getCM(inputEditor)?.state.vim;
-                if (state?.insertMode || state?.visualMode || inputEditor.dom.querySelector('.cm-vim-panel')) return;
-                handled();
-                closeCode();
             }
             return;
         }
         if (event.ctrlKey || event.metaKey || event.altKey) return;
 
         if (target === name && !name.readOnly) {
-            if (event.key === 'Escape' || event.key === 'Enter') {
+            if (event.key === 'Enter') {
                 handled();
                 name.blur();
                 name.focus();
@@ -306,15 +325,9 @@ export function installVisualEditor(environment: Environment, options: {
                 if (editingLink) closeCode();
                 else dialog.close();
                 break;
-            case 'Escape':
-                if (editingLink) { handled(); closeCode(); }
-                break;
         }
     }, { capture: true });
-    dialog.addEventListener('cancel', event => {
-        // CodeMirror owns Escape while it has focus, including Insert and command-line mode.
-        if (inputEditor?.dom.contains(document.activeElement)) event.preventDefault();
-    });
+    dialog.addEventListener('cancel', event => event.preventDefault());
     get<HTMLButtonElement>('delete-visual').onclick = () => {
         if (!activeId) return;
         environment.deleteVisual(activeId);

@@ -1,18 +1,19 @@
 import { Box3, Vector2, Vector3 } from 'three';
 import type { Camera } from 'three';
 import type { Graph } from './graphing.js';
+import { functionDependencies } from './function-nodes.js';
 import { palette } from './themes.js';
 
 type ScreenStep = { center: Vector2; half: Vector2; cycles: number; muted: boolean; visible: boolean };
 
-export class SequenceOverlay {
+export class ConnectionOverlay {
     private readonly canvas = document.createElement('canvas');
     private readonly context = this.canvas.getContext('2d')!;
     private readonly box = new Box3();
     private readonly point = new Vector3();
 
     constructor() {
-        this.canvas.className = 'sequence-overlay';
+        this.canvas.className = 'connection-overlay';
         this.canvas.setAttribute('aria-hidden', 'true');
         this.canvas.hidden = true;
         document.body.append(this.canvas);
@@ -37,7 +38,8 @@ export class SequenceOverlay {
     }
 
     public draw(graph: Graph, camera: Camera, active?: ReadonlySet<string>, pending?: string) {
-        this.canvas.hidden = !graph.sequenceEdges.length && !active?.size && !pending;
+        const dependencies = functionDependencies(graph.nodes);
+        this.canvas.hidden = !dependencies.length && !graph.sequenceEdges.length && !active?.size && !pending;
         if (this.canvas.hidden) return;
         const width = this.canvas.clientWidth;
         const height = this.canvas.clientHeight;
@@ -52,9 +54,14 @@ export class SequenceOverlay {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
-        const endpoints = new Set(graph.sequenceEdges.flatMap(edge => [edge.from, edge.to]));
-        for (const id of active ?? []) endpoints.add(id);
-        if (pending) endpoints.add(pending);
+        const sequenceIds = new Set(graph.sequenceEdges.flatMap(edge => [edge.from, edge.to]));
+        for (const id of active ?? []) sequenceIds.add(id);
+        if (pending) sequenceIds.add(pending);
+        const endpoints = new Set(sequenceIds);
+        for (const { from, to } of dependencies) {
+            endpoints.add(from);
+            endpoints.add(to);
+        }
         const steps = new Map<string, ScreenStep>();
         for (const container of graph.containers) {
             if (endpoints.has(container.id) && container.body.visible && !container.bounds.isEmpty()) {
@@ -66,17 +73,22 @@ export class SequenceOverlay {
                 steps.set(node.id, this.project(node.getBounds(this.box, camera), camera, width, height, node.cycles, node.muted));
             }
         }
-        for (const edge of graph.sequenceEdges) {
-            const from = steps.get(edge.from);
-            const to = steps.get(edge.to);
-            if (from?.visible && to?.visible) this.arrow(from, to);
+        for (const { from, to } of dependencies) {
+            const source = steps.get(from);
+            const target = steps.get(to);
+            if (source?.visible && target?.visible) this.arrow(source, target, 'function');
+        }
+        for (const { from, to } of graph.sequenceEdges) {
+            const source = steps.get(from);
+            const target = steps.get(to);
+            if (source?.visible && target?.visible) this.arrow(source, target, 'sequence');
         }
 
         ctx.font = '11px ui-monospace, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const [id, { center, half, visible, cycles, muted }] of steps) {
-            if (!visible) continue;
+            if (!visible || !sequenceIds.has(id)) continue;
             const playing = active?.has(id);
             const linking = pending === id;
             if (playing || linking) {
@@ -105,7 +117,7 @@ export class SequenceOverlay {
         }
     }
 
-    private arrow(from: ScreenStep, to: ScreenStep) {
+    private arrow(from: ScreenStep, to: ScreenStep, kind: 'function' | 'sequence') {
         const ctx = this.context;
         const delta = to.center.clone().sub(from.center);
         const unit = delta.clone().normalize();
@@ -125,9 +137,9 @@ export class SequenceOverlay {
             control.y = Math.min(start.y, end.y) - 42;
             if (Math.abs(start.x - end.x) < 14) control.x += 38;
         }
-        ctx.strokeStyle = ctx.fillStyle = to.muted ? palette.muted : palette.accent;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = ctx.fillStyle = kind === 'function' ? palette.keyword : to.muted ? palette.muted : palette.accent;
+        ctx.lineWidth = kind === 'function' ? 1.5 : 2;
+        ctx.setLineDash(kind === 'function' ? [] : [6, 5]);
         ctx.beginPath();
         ctx.moveTo(start.x, start.y);
         if (control) ctx.quadraticCurveTo(control.x, control.y, end.x, end.y);

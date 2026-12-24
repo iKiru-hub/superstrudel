@@ -105,6 +105,49 @@ export function referencesFunction(source: string, name: string, declaration = f
     } catch { return false; }
 }
 
+type SourceNote = { content: string };
+type DependencyNode = { id: string; kind?: 'function'; notes: readonly SourceNote[] };
+type FunctionDependency = { from: string; to: string };
+const dependencyCache = new WeakMap<SourceNote, { source: string; kind: CodeKind; names: string[] }>();
+
+function dependencyNames(note: SourceNote, kind: CodeKind) {
+    const source = note.content;
+    const cached = dependencyCache.get(note);
+    if (cached?.source === source && cached.kind === kind) return cached.names;
+    let names: string[] = [];
+    if (kind === 'function') {
+        const name = functionName(source);
+        if (name) names = [name];
+    } else {
+        try {
+            names = [...new Set(codeReferences(source, kind)
+                .filter(({ node, scope }) => !bindingScope(scope, node.name))
+                .map(({ node }) => node.name))];
+        } catch { /* An incomplete expression has no confirmed references. */ }
+    }
+    dependencyCache.set(note, { source, kind, names });
+    return names;
+}
+
+export function functionDependencies(nodes: readonly DependencyNode[]): FunctionDependency[] {
+    const definitions = new Map<string, string | undefined>();
+    for (const { id, kind, notes: [note] } of nodes) {
+        if (kind !== 'function' || !note) continue;
+        const [name] = dependencyNames(note, 'function');
+        if (name) definitions.set(name, definitions.has(name) ? undefined : id);
+    }
+    const edges: FunctionDependency[] = [];
+    if (!definitions.size) return edges;
+    for (const { id, kind, notes: [note] } of nodes) {
+        if (kind === 'function' || !note) continue;
+        for (const name of dependencyNames(note, 'part')) {
+            const from = definitions.get(name);
+            if (from !== undefined) edges.push({ from, to: id });
+        }
+    }
+    return edges;
+}
+
 export function renameFunctionReferences(source: string, oldName: string, newName: string, kind: CodeKind, ownDeclaration = false) {
     let references: Reference[];
     try { references = codeReferences(source, kind); }

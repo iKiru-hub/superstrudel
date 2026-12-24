@@ -243,6 +243,24 @@ test('function nodes share scope with parts and round-trip even with an invalid 
     assert.deepEqual(parseProject(serialize(original)), original);
 });
 
+test('function edges track direct instrument references as code changes', async () => {
+    const { functionDependencies } = await import('../src/function-nodes.ts');
+    const helper = { id: 'fx', kind: 'function', notes: [{ content: 'const effect1 = x => x' }] };
+    const caller = { id: 'part', notes: [{ content: 'effect1(effect1(input))' }] };
+    const anotherHelper = { id: 'nested', kind: 'function', notes: [{ content: 'const nested = x => effect1(x)' }] };
+    const decoy = { id: 'decoy', notes: [{ content: '(effect1 => effect1(input))(other).effect1("effect1") /* effect1 */' }] };
+    const nodes = [caller, decoy, helper, anotherHelper];
+    assert.deepEqual(functionDependencies(nodes), [{ from: 'fx', to: 'part' }]);
+
+    helper.notes[0].content = 'const renamed = x => x';
+    assert.deepEqual(functionDependencies(nodes), []);
+    caller.notes[0].content = 'input.fmap(renamed)';
+    assert.deepEqual(functionDependencies(nodes), [{ from: 'fx', to: 'part' }]);
+    assert.deepEqual(functionDependencies(nodes.filter(node => node !== helper)), []);
+    caller.notes[0].content = 'input.fmap(renamed';
+    assert.deepEqual(functionDependencies(nodes), []);
+});
+
 test('function rename updates shared references and preserves local bindings and property names', async () => {
     const { renameFunctionReferences } = await import('../src/function-nodes.ts');
     const code = 'const layer = x => effect1(x).stack(((effect1) => effect1(x))(other), ({effect1}).effect1(x)) // effect1';

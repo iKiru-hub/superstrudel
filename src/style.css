@@ -275,6 +275,12 @@ dialog dt { font-weight: 650; margin: 10px 0 3px; }
 dialog dd { margin: 0 0 3px; }
 kbd { background: var(--hover); border-radius: 3px; padding: 1px 3px; }
 #source-code { margin: 0; padding: 14px; max-height: 60dvh; overflow: auto; }
+#source-dialog { width: min(840px, calc(100vw - 32px)); }
+#source-dialog .dialog-key-hint:first-child { margin-left: 0; }
+#source-filename, #source-status, #command-status { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 12px; }
+#source-filename { overflow-wrap: anywhere; }
+#source-filename:empty, #source-status:empty, #command-status:empty { display: none; }
+#command-dialog { width: min(360px, calc(100vw - 32px)); }
 @media (max-width: 1080px) {
   .topbar { flex-wrap: wrap; padding: 7px 10px; gap: 4px; }
   .identity { flex: 0 0 100%; }
@@ -295,7 +301,8 @@ kbd { background: var(--hover); border-radius: 3px; padding: 1px 3px; }
 .part-fields { padding: 8px 11px; }
 .part-fields .name-field { min-width: 0; margin: 0; }
 #help-dialog { width: min(660px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); }
-#help-dialog .panel-title { position: sticky; top: 0; z-index: 1; background: var(--paper); }
+:is(#help-dialog, #visual-dialog) .panel-title { position: sticky; top: 0; z-index: 1; background: var(--paper); }
+.dialog-key-hint { margin-left: auto; font-size: 11px; color: var(--muted); }
 .key-guide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; padding: 14px 16px 18px; }
 .key-guide h3 { margin: 0 0 4px; font-size: 13px; }
 .key-guide dl { display: grid; grid-template-columns: minmax(76px, max-content) 1fr; gap: 7px 8px; padding: 0; margin: 0; font-size: 12px; }
@@ -369,7 +376,7 @@ kbd { background: var(--hover); border-radius: 3px; padding: 1px 3px; }
   .zen .editor-panel { bottom: 72px; max-height: 60dvh; }
 }
 
-.sequence-overlay { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.connection-overlay { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #arrangement-dialog { width: min(620px, calc(100vw - 24px)); }
 .arrangement-body { padding: 14px; display: grid; gap: 16px; }
 .arrangement-body h3 { margin: 0 0 7px; font-size: 13px; }

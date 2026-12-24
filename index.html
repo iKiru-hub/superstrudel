@@ -30,7 +30,7 @@
   <aside class="parts panel" aria-label="Parts">
     <div class="panel-title"><h1>Parts</h1><div class="part-actions"><button id="add" title="Add a part (a a)">＋ Add</button><button id="add-function" title="Add a function (a f)" aria-label="Add function">＋ ƒ</button></div></div>
     <div id="part-list"></div>
-    <div class="panel-footer"><button id="setup">Setup</button><button id="sounds" aria-haspopup="dialog">Sounds</button><button id="preview">Source</button></div>
+    <div class="panel-footer"><button id="setup">Setup</button><button id="sounds" aria-haspopup="dialog">Sounds</button><button id="preview" title="Preview the current composition">Source</button></div>
   </aside>
   <section id="editor-panel" class="editor-panel panel" aria-label="Code editor" hidden>
     <div class="panel-title"><h2 id="editor-title">Part</h2><button id="close-editor" aria-label="Close editor">×</button></div>
@@ -54,7 +54,7 @@
   <dialog id="file-dialog"><form method="dialog"><div class="panel-title"><h2 id="file-title">Open</h2><button type="button" data-file-cancel aria-label="Close dialog">×</button></div><div id="file-list"></div><label id="file-name-label">Name <input id="file-name" autocomplete="off" maxlength="80"></label><p id="file-error" role="status"></p><div class="panel-footer"><button type="button" data-file-cancel>Cancel</button><button type="submit" id="file-submit" value="confirm" class="primary">Confirm</button></div></form></dialog>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <form method="dialog">
-      <div class="panel-title"><h2 id="help-title">Keybindings</h2><button aria-label="Close keybindings" autofocus>×</button></div>
+      <div class="panel-title"><h2 id="help-title">Keybindings</h2><span class="dialog-key-hint"><kbd>j</kbd> <kbd>k</kbd> scroll · <kbd>g</kbd> top · <kbd>gg</kbd> bottom</span><button aria-label="Close keybindings" autofocus>×</button></div>
       <div class="key-guide">
         <section><h3>Workspace</h3><dl>
           <dt><kbd>h j k l</kbd></dt><dd>Move the cursor. Prefix with a count, as in <kbd>3 l</kbd>.</dd>
@@ -66,6 +66,7 @@
         </dl></section>
         <section><h3>Parts</h3><dl>
           <dt><kbd>a f</kbd></dt><dd>Add a function node from the canvas in Normal mode. Use <kbd>v</kbd>, then <kbd>i</kbd> to edit it. Renaming its declaration updates its callers.</dd>
+          <dt><kbd>ƒ → part</kbd></dt><dd>A solid arrow connects a function to each instrument part that uses it. Edit the part’s code to change the connection.</dd>
           <dt><kbd>a a</kbd> <kbd>v</kbd></dt><dd>Add at the cursor or select a card.</dd>
           <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, then toggle mute.</dd>
           <dt><kbd>v</kbd> <kbd>s</kbd></dt><dd>Select a card, then toggle solo.</dd>
@@ -76,7 +77,7 @@
           <dt><kbd>Ctrl/⌘ Z</kbd></dt><dd>Undo. Hold Shift to redo.</dd>
         </dl></section>
         <section><h3>Arrangement</h3><dl>
-          <dt><kbd>Arrange</kbd></dt><dd>Open the panel beside the 2D/3D button.</dd>
+          <dt><kbd>:arrange</kbd></dt><dd>Open Arrange from the canvas or code editor. Use <kbd>j</kbd> and <kbd>k</kbd> to move, <kbd>gg</kbd> and <kbd>G</kbd> to jump, <kbd>h</kbd> and <kbd>l</kbd> to adjust, <kbd>i</kbd> to edit or activate, and <kbd>q</kbd> to close.</dd>
           <dt><kbd>Stack</kbd></dt><dd>Put parts in a rectangle or box to play them together. Loose parts keep playing alongside it.</dd>
           <dt><kbd>&gt;</kbd> move <kbd>&gt;</kbd></dt><dd>Press <kbd>&gt;</kbd> over the first card or stack, move the cursor, then press <kbd>&gt;</kbd> over the destination. Point at a member to link its whole stack. Press <kbd>Esc</kbd> to cancel.</dd>
           <dt><kbd>&lt;</kbd></dt><dd>Point at the source card or stack to remove its outgoing sequence arrow.</dd>
@@ -97,7 +98,8 @@
           <dt><kbd>g</kbd></dt><dd>Grab a visual, move it with the cursor, and press <kbd>g</kbd> to place it.</dd>
           <dt><kbd>j k</kbd> <kbd>h l</kbd></dt><dd>Move between Visuals controls or adjust a slider or menu. Use <kbd>gg</kbd> and <kbd>G</kbd> to jump to the first or last control.</dd>
           <dt><kbd>i</kbd> <kbd>q</kbd></dt><dd>Edit or activate the focused Visuals control, or close the widget.</dd>
-          <dt><kbd>:w</kbd> <kbd>Esc</kbd></dt><dd>Apply input JSON from Vim Normal mode. Press <kbd>Esc</kbd> in Normal mode to return to the input list.</dd>
+          <dt><kbd>:w</kbd></dt><dd>Apply input JSON from Vim Normal mode.</dd>
+          <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd>Press twice in a row to return from input code to the input list or to close Visuals.</dd>
         </dl></section>
         <section><h3>Code editor</h3><dl>
           <dt><kbd>i</kbd> <kbd>v</kbd></dt><dd>Enter Insert or Visual mode from Vim Normal mode.</dd>
@@ -110,13 +112,14 @@
           <dt><kbd>Ctrl/⌘ .</kbd></dt><dd>Stop playback.</dd>
           <dt><kbd>Ctrl/⌘ S</kbd> <kbd>:w</kbd></dt><dd>Save. Add Shift to the keyboard shortcut for Save as.</dd>
           <dt><kbd>:e</kbd></dt><dd>Open a composition. Press <kbd>Tab</kbd> in an empty filename field to cycle through valid files, then <kbd>Enter</kbd> to open.</dd>
+          <dt><kbd>:source</kbd></dt><dd>Read the saved composition file. Use <kbd>j</kbd> and <kbd>k</kbd> to scroll, <kbd>g</kbd> for the top, <kbd>gg</kbd> for the bottom, and two <kbd>Esc</kbd> presses to close.</dd>
         </dl></section>
         <section><h3>Instruments</h3><dl id="help-instruments"></dl></section>
       </div>
     </form>
   </dialog>
   <dialog id="visual-dialog" aria-labelledby="visual-title">
-    <form method="dialog" class="panel-title"><h2 id="visual-title">Visual objects</h2><button aria-label="Close visual objects" autofocus>×</button></form>
+    <form method="dialog" class="panel-title"><h2 id="visual-title">Visual objects</h2><span id="visual-escape-hint" class="dialog-key-hint" role="status"></span><button aria-label="Close visual objects" autofocus>×</button></form>
     <div class="visual-settings">
       <div class="visual-object-picker">
         <select id="visual-object" aria-label="Visual object"></select>
@@ -184,6 +187,7 @@
       </section>
     </div>
     <form method="dialog" class="panel-footer"><span>Loose parts play alongside stacks and sequences.</span><button>Done</button></form>
+    <div class="visual-key-hint"><kbd>j</kbd> <kbd>k</kbd> move <kbd>gg</kbd> <kbd>G</kbd> jump <kbd>h</kbd> <kbd>l</kbd> adjust <kbd>i</kbd> edit <kbd>q</kbd> close</div>
   </dialog>
   <dialog id="sounds-dialog" aria-labelledby="sounds-title">
     <form method="dialog"><div class="panel-title"><h2 id="sounds-title">Sounds</h2><button aria-label="Close sounds">×</button></div></form>
@@ -194,7 +198,19 @@
     <ul id="sound-list"></ul>
     <p id="sound-status" class="panel-footer" role="status">Loading sounds…</p>
   </dialog>
-  <dialog id="source-dialog"><form method="dialog"><div class="panel-title"><h2>Composition source</h2><button aria-label="Close dialog">×</button></div><pre id="source-code"></pre><div class="panel-footer"><button type="button" id="download">Download .strudel.js</button></div></form></dialog>
+  <dialog id="source-dialog" aria-labelledby="source-title">
+    <form method="dialog" class="panel-title"><h2 id="source-title">Composition source</h2><span id="source-escape-hint" class="dialog-key-hint" role="status"></span><button aria-label="Close source" autofocus>×</button></form>
+    <p id="source-filename"></p>
+    <p id="source-status" role="status"></p>
+    <pre id="source-code" tabindex="0" aria-label="Source code"></pre>
+    <div class="panel-footer"><span class="dialog-key-hint"><kbd>j</kbd> <kbd>k</kbd> scroll · <kbd>g</kbd> top · <kbd>gg</kbd> bottom · <kbd>Esc Esc</kbd> close</span><button type="button" id="download">Download .strudel.js</button></div>
+  </dialog>
+  <dialog id="command-dialog" aria-label="Canvas command">
+    <form id="command-form" method="dialog">
+      <label><span aria-hidden="true">:</span><input id="command-input" aria-label="Command" placeholder="arrange or source" autocomplete="off" spellcheck="false" autofocus></label>
+      <p id="command-status" role="status"></p>
+    </form>
+  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

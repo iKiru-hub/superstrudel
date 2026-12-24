@@ -569,7 +569,32 @@ for (const [label, snippet] of [
     description.append(code);
     instrumentHelp.append(name, description);
 }
-function showHelp() { if (!dialog('help-dialog').open) dialog('help-dialog').showModal(); }
+const help = dialog('help-dialog');
+function showHelp() {
+    if (help.open) return;
+    help.showModal();
+    help.scrollTop = 0;
+}
+function installScrollKeys(modal: HTMLDialogElement, scroller: HTMLElement = modal) {
+    let jumpPending = false;
+    const reset = () => { jumpPending = false; };
+    modal.addEventListener('pointerdown', reset);
+    modal.addEventListener('close', reset);
+    modal.addEventListener('keydown', event => {
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !['j', 'k', 'g', 'G'].includes(event.key)) {
+            reset();
+            return;
+        }
+        event.preventDefault();
+        if (event.key === 'g' && event.repeat) return;
+        const bottom = event.key === 'G' || event.key === 'g' && jumpPending;
+        jumpPending = event.key === 'g' && !bottom;
+        if (bottom) scroller.scrollTop = scroller.scrollHeight;
+        else if (event.key === 'g') scroller.scrollTop = 0;
+        else scroller.scrollTop += event.key === 'j' ? 48 : -48;
+    });
+}
+installScrollKeys(help);
 
 function toggleZen() {
     zen = !zen;
@@ -628,7 +653,7 @@ button('remove-part').onclick = () => {
 };
 button('done').onclick = button('close-editor').onclick = () => closeEditor(true);
 button('help').onclick = showHelp;
-installArrangementEditor(environment, {
+const openArrangement = installArrangementEditor(environment, {
     beforeOpen: () => closeEditor(),
     toggleMute: id => {
         const part = byId(id);
@@ -648,10 +673,49 @@ installVisualEditor(environment, {
 });
 button('zen').onclick = toggleZen;
 button('view').onclick = () => { environment.setView(environment.view === '2d' ? '3d' : '2d'); scene.focus(); };
-button('preview').onclick = () => {
-    element('source-code').textContent = buildComposition(snapshot()).source;
-    dialog('source-dialog').showModal();
-};
+const sourceDialog = dialog('source-dialog');
+const sourceCode = element('source-code');
+const sourceStatus = element('source-status');
+const sourceEscapeHint = element('source-escape-hint');
+installScrollKeys(sourceDialog, sourceCode);
+const resetSourceEscape = () => { sourceEscapeHint.textContent = ''; };
+sourceDialog.addEventListener('pointerdown', resetSourceEscape);
+sourceDialog.addEventListener('cancel', event => event.preventDefault());
+sourceDialog.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') { resetSourceEscape(); return; }
+    if (event.isComposing) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (sourceEscapeHint.textContent) sourceDialog.close();
+    else sourceEscapeHint.textContent = 'Press Esc again to close';
+});
+async function showSource(savedFile: boolean) {
+    if (sourceDialog.open) return;
+    const name = filename;
+    element('source-title').textContent = savedFile ? 'Saved source' : 'Composition preview';
+    element('source-filename').textContent = savedFile ? name : '';
+    sourceStatus.textContent = savedFile ? (name ? 'Loading saved file…' : 'Save or open a composition to view its file.') : '';
+    sourceCode.textContent = savedFile ? '' : buildComposition(snapshot()).source;
+    sourceCode.hidden = savedFile;
+    button('download').hidden = savedFile;
+    resetSourceEscape();
+    sourceDialog.showModal();
+    sourceCode.scrollTop = 0;
+    sourceCode.scrollLeft = 0;
+    if (!savedFile || !name) return;
+    const request = new AbortController();
+    sourceDialog.addEventListener('close', () => request.abort(), { once: true });
+    try {
+        const file = await api<{ source: string }>(name, { signal: request.signal });
+        if (!sourceDialog.open || request.signal.aborted) return;
+        sourceCode.textContent = file.source;
+        sourceCode.hidden = false;
+        sourceStatus.textContent = '';
+    } catch (error) {
+        if (sourceDialog.open && !request.signal.aborted) sourceStatus.textContent = message(error);
+    }
+}
+button('preview').onclick = () => void showSource(false);
 button('download').onclick = () => {
     const url = URL.createObjectURL(new Blob([serialize(snapshot())], { type: 'text/javascript' }));
     const anchor = document.createElement('a');
@@ -693,6 +757,40 @@ Vim.defineEx('write', 'w', cm => {
 });
 Vim.defineEx('edit', 'e', () => void filePrompt('open'));
 Vim.defineEx('load', 'l', () => void filePrompt('open'));
+Vim.defineEx('arrange', 'arrange', () => queueMicrotask(openArrangement));
+Vim.defineEx('source', 'source', () => queueMicrotask(() => void showSource(true)));
+
+const commandDialog = dialog('command-dialog');
+const commandForm = element<HTMLFormElement>('command-form');
+const commandInput = input('command-input');
+const commandStatus = element('command-status');
+const commands = new Map<string, () => void>([
+    ['arrange', openArrangement],
+    ['source', () => void showSource(true)],
+    ['w', saveAction],
+    ['l', () => void filePrompt('open')],
+]);
+function showCommandPrompt() {
+    commandInput.value = '';
+    commandStatus.textContent = '';
+    commandDialog.showModal();
+}
+commandForm.onsubmit = event => {
+    event.preventDefault();
+    const name = commandInput.value.trim().replace(/^:/, '');
+    const action = commands.get(name);
+    if (!action) { commandStatus.textContent = 'Enter arrange or source.'; return; }
+    commandDialog.close();
+    action();
+};
+commandInput.onkeydown = event => {
+    if (event.isComposing || event.repeat || commandInput.value || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'w' || event.key === 'l') {
+        event.preventDefault();
+        commandInput.value = event.key;
+        commandForm.requestSubmit();
+    }
+};
 const partName = input('part-name');
 let editorJumpPending = false;
 partName.onpointerdown = () => { partName.readOnly = false; };
@@ -795,6 +893,10 @@ window.addEventListener('keydown', event => {
         event.preventDefault(); event.stopPropagation(); toggleZen();
     } else if (event.key === '?' && !event.repeat && event.target === scene) {
         event.preventDefault(); showHelp();
+    } else if (event.key === ':' && event.target === scene && !environment.isWidgetOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) showCommandPrompt();
     }
 }, { capture: true });
 

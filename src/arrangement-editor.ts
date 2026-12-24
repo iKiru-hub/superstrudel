@@ -15,6 +15,14 @@ export function installArrangementEditor(environment: Environment, options: {
     const to = get<HTMLSelectElement>('sequence-to');
     const status = get('arrangement-status');
     const graph = environment.graph;
+    let jumpPending = false;
+
+    function allowEditing(input: HTMLInputElement) {
+        input.readOnly = true;
+        input.onpointerdown = () => { input.readOnly = false; };
+        input.onblur = () => { input.readOnly = true; };
+    }
+    allowEditing(name);
 
     function action(text: string, label: string, onClick: () => void) {
         const button = document.createElement('button');
@@ -121,6 +129,7 @@ export function installArrangementEditor(environment: Environment, options: {
                 count.max = String(maximumCycles);
                 count.step = '1';
                 count.value = String(target.cycles);
+                allowEditing(count);
                 count.setAttribute('aria-label', `Cycles for ${root.name}`);
                 count.onchange = () => {
                     if (!validCycles(count.valueAsNumber)) {
@@ -184,14 +193,71 @@ export function installArrangementEditor(environment: Environment, options: {
         to.value = '';
         commit(to);
     };
-    get<HTMLButtonElement>('arrangement').onclick = () => {
+    function open() {
+        if (dialog.open) return;
         options.beforeOpen();
+        jumpPending = false;
         render();
         environment.setEditorOpen(true);
         dialog.showModal();
-    };
+    }
+    get<HTMLButtonElement>('arrangement').onclick = open;
+    dialog.addEventListener('keydown', event => {
+        const target = event.target;
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !(target instanceof HTMLElement)) {
+            jumpPending = false;
+            return;
+        }
+        const field = target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number') ? target : undefined;
+        if (field && !field.readOnly) {
+            jumpPending = false;
+            if (event.key === 'Escape' || event.key === 'Enter') {
+                event.preventDefault();
+                if (event.repeat) return;
+                field.blur();
+                field.focus();
+            }
+            return;
+        }
+        const jumpToFirst = event.key === 'g' && jumpPending && !event.repeat;
+        if (!event.repeat || event.key !== 'g') jumpPending = event.key === 'g' && !jumpToFirst;
+        if (event.key === 'j' || event.key === 'k' || event.key === 'G' || jumpToFirst) {
+            const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button, input, select, summary'))
+                .filter(control => !control.matches(':disabled') && control.getClientRects().length);
+            const index = controls.indexOf(target);
+            const next = jumpToFirst ? 0 : event.key === 'G' ? controls.length - 1
+                : Math.max(0, Math.min(controls.length - 1, index + (event.key === 'j' ? 1 : -1)));
+            event.preventDefault();
+            controls[next]?.focus();
+        } else if (event.key === 'g') {
+            event.preventDefault();
+        } else if (event.key === 'h' || event.key === 'l') {
+            const step = event.key === 'l' ? 1 : -1;
+            if (target instanceof HTMLSelectElement) {
+                target.selectedIndex = Math.max(0, Math.min(target.options.length - 1, target.selectedIndex + step));
+            } else if (field?.type === 'number') {
+                field.stepUp(step);
+                field.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            event.preventDefault();
+        } else if (event.key === 'i') {
+            event.preventDefault();
+            if (event.repeat) return;
+            if (field) {
+                field.readOnly = false;
+                field.select();
+            } else if (target.matches('button, summary, input[type="checkbox"]')) target.click();
+        } else if (event.key === 'q') {
+            event.preventDefault();
+            if (!event.repeat) dialog.close();
+        } else if (event.key === 'Escape' && event.repeat) {
+            event.preventDefault();
+        }
+    });
     dialog.onclose = () => {
+        if (document.querySelector('dialog[open]')) return;
         environment.setEditorOpen(false);
         environment.renderer.domElement.focus();
     };
+    return open;
 }

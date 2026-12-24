@@ -45,13 +45,16 @@ class NodeNote {
     private scrollOffset = 0;
     private maxScroll = 0;
     private rows: string[];
+    private readonly borderRadius: number;
     public get sprite(): THREE.Sprite | null { return this.visualSprite ?? this.nameSprite; }
     public get isScrollable(): boolean { return !this.visualSprite && this.maxScroll > 0; }
 
 
     constructor(location: number[], index: number,
-                content: string, title: string, rows: string[] = []) {
+                content: string, title: string, rows: string[] = [],
+                borderRadius = C.NOTE_BORDER_RADIUS) {
         this.rows = rows;
+        this.borderRadius = borderRadius;
         this.index = index;
         this.location = [...location];
         if (this.location.length < 3) {
@@ -125,7 +128,7 @@ class NodeNote {
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Cannot create node note canvas');
         const borderWidth = C.NOTE_BORDER_WIDTH;
-        const radius = C.NOTE_BORDER_RADIUS;
+        const radius = this.borderRadius;
         if (![borderWidth, radius, C.NOTE_PADDING].every(value => Number.isFinite(value) && value >= 0)) {
             throw new Error('Note border width, radius, and padding must be nonnegative finite numbers');
         }
@@ -494,7 +497,8 @@ export class Node implements T.SelectableElement, T.LookableElement<T.NodeLook> 
 
     public addNote(content: string, title: string = '') {
         const index = this.notes.length;
-        const note = new NodeNote(this.body.position.toArray(), index, content, title);
+        const radius = this.kind === 'function' ? C.FUNCTION_NOTE_BORDER_RADIUS : C.NOTE_BORDER_RADIUS;
+        const note = new NodeNote(this.body.position.toArray(), index, content, title, [], radius);
         note.changeColor(this.body.material.color, this.state);
         note.setOpacity(this.body.material.opacity);
         this.notes.push(note);

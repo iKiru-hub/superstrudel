@@ -1,7 +1,7 @@
 import { VisualScene } from './visual-scene.js';
 import type { VisualClock } from './visual-scene.js';
 import type { VisualObjectData, VisualSource } from './visual-model.js';
-import { SequenceOverlay } from './sequence-overlay.js';
+import { ConnectionOverlay } from './connection-overlay.js';
 import { palette } from './themes.js';
 import { mediaUrl } from './media.js';
 import { QuadrantNavigator } from './quadrant.js';
@@ -132,7 +132,7 @@ export class Environment {
     private editorOpen = false;
     public readonly AddNodeWidget = new W.AddNodeWidget(360, 90);
     public readonly AddNoteWidget = new W.AddNoteWidget(360, 360);
-    private readonly sequenceOverlay = new SequenceOverlay();
+    private readonly connectionOverlay = new ConnectionOverlay();
     public readonly AddContainerWidget = new W.AddContainerWidget(360, 90);
     public readonly AddFaceWidget = new W.AddFaceWidget(420, 440);
     public readonly AddMediaWidget = new W.AddMediaWidget(360, 90);
@@ -1250,7 +1250,7 @@ export class Environment {
         if (visualClock) this.visualScene.update(this.scene, this.graph, renderCamera, this.view, time, visualClock,
             this.grabbedVisual?.id ?? this.visualFocus ?? this.selectedVisual, this.pendingVisualLink?.input, this.selectedVisualLink);
         this.renderer.render(this.scene, renderCamera);
-        this.sequenceOverlay.draw(this.graph, renderCamera, activeSequenceSteps, this.sequenceStart);
+        this.connectionOverlay.draw(this.graph, renderCamera, activeSequenceSteps, this.sequenceStart);
     }
 
     public toggleHelper2d() { this.ux.toggleHelper2d(); }

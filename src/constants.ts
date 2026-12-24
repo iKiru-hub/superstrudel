@@ -61,6 +61,7 @@ export const NODE_2D_FADE_SIGMA: number = 10; // Depth falloff from the working 
 export const NOTE_BORDER_COLOR = '#222022';
 export const NOTE_BORDER_WIDTH = 2; // Canvas pixels
 export const NOTE_BORDER_RADIUS = 12; // Canvas pixels; 0 gives square corners
+export const FUNCTION_NOTE_BORDER_RADIUS = 48; // Canvas pixels
 export const NOTE_PADDING = 32; // Canvas pixels between the inner border and text area
 export const NOTE_HOVER_COLOR = '#2222c4'; // Canvas pixels between the inner border and text area
 export const NOTE_BASE_COLOR = '#000000'; // Canvas pixels between the inner border and text area
