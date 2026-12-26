@@ -18,7 +18,7 @@ const themes: Record<ThemeName, Record<ColorMode, Palette>> = {
     },
     cyberpunk: {
         light: { canvas: '#eee9fa', paper: '#faf6ff', editor: '#fffaff', ink: '#241a3e', muted: '#625479', line: '#cfc0e9', grid: '#927ab9', accent: '#7236c4', onAccent: '#ffffff', string: '#007267', keyword: '#a41273', number: '#a64017', danger: '#a7175b', highlight: '#ebadff', onHighlight: '#311846' },
-        dark: { canvas: '#100d22', paper: '#1b1534', editor: '#140f28', ink: '#f3eaff', muted: '#bcaed7', line: '#41335f', grid: '#8a72b6', accent: '#6bf6e6', onAccent: '#182331', string: '#6bf6e6', keyword: '#ff8ae2', number: '#ffe275', danger: '#ff8bb3', highlight: '#ff91e4', onHighlight: '#2c1234' },
+        dark: { canvas: '#201d32', paper: '#2b2534', editor: '#140f28', ink: '#f3eaff', muted: '#bcaed7', line: '#41335f', grid: '#8a72b6', accent: '#6bf6e6', onAccent: '#182331', string: '#6bf6e6', keyword: '#ff8ae2', number: '#ffe275', danger: '#ff8bb3', highlight: '#ff91e4', onHighlight: '#2c1234' },
     },
     catppuccin: {
         light: { canvas: '#e6e9ef', paper: '#eff1f5', editor: '#f7f8fb', ink: '#4c4f69', muted: '#5c5f77', line: '#ccd0da', grid: '#8c8fa1', accent: '#8839ef', onAccent: '#ffffff', string: '#397817', keyword: '#8839ef', number: '#a45211', danger: '#b31840', highlight: '#d8b8fb', onHighlight: '#35254a' },

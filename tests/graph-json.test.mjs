@@ -802,20 +802,58 @@ test('grab follows cursor, synchronizes cards, survives hover, and locks on rele
     const text = graph.toJson(); graph.load(text); assert.equal(graph.toJson(), text);
 });
 
-test('containers cannot be grabbed and their bounds follow moved members', () => {
+test('stack bounds follow an individually grabbed member', () => {
     const graph = new Graph();
     graph.addNode([0, 0, 0]); graph.addNode([10, 0, 0], 'Other');
     graph.nodes.forEach(node => node.toggleNodeName(false));
     graph.addContainer([0, 1]);
     const container = graph.containers[0];
-    graph.grab([5, 0, 0]);
-    assert.equal(graph.isGrabbed, false); assert.equal(container.state, 'base');
-    graph.updateGrab([100, 0, 0]);
-    assert.deepEqual(graph.nodes.map(node => node.location), [[0, 0, 0], [10, 0, 0]]);
     graph.grab([0, 0, 0]); graph.updateGrab([20, 10, 0]);
     graph.updateContainers();
     assert.deepEqual(container.location, [15, 5, 0]);
     assert.deepEqual(graph.nodes[1].location, [10, 0, 0]);
+});
+
+test('a grabbed stack keeps its member offsets and moves as one undoable edit', async () => {
+    const { GraphHistory } = await import('../src/history.ts');
+    const graph = new Graph();
+    for (const x of [0, 10, 40]) graph.addNode([x, 0, 0]);
+    graph.nodes[0].addNote('silence');
+    graph.addContainer([0, 1]);
+    const stack = graph.containers[0];
+    const history = new GraphHistory(graph);
+    stack.pushState('selected');
+    graph.grab([4, 2, 0], stack);
+    assert.equal(stack.state, 'grabbed');
+    graph.updateGrab([4, 2, 0]);
+    assert.deepEqual(graph.nodes[0].location, [0, 0, 0]);
+    graph.updateGrab([34, 2, 0]); // Would move the second member onto the obstacle.
+    assert.deepEqual(graph.nodes.slice(0, 2).map(node => node.location), [[0, 0, 0], [10, 0, 0]]);
+    graph.grab([24, 7, 3]);
+    assert.equal(graph.isGrabbed, false);
+    assert.equal(stack.state, 'selected');
+    assert.deepEqual(graph.nodes.slice(0, 2).map(node => node.location), [[20, 5, 3], [30, 5, 3]]);
+    assert.deepEqual(graph.nodes[0].notes[0].location, [20, 5, 3]);
+    assert.ok(history.record());
+    assert.ok(history.undo());
+    assert.deepEqual(graph.nodes.slice(0, 2).map(node => node.location), [[0, 0, 0], [10, 0, 0]]);
+});
+
+test('dropping a loose part joins a stack by its 2D outline or 3D volume', () => {
+    for (const [view, depth, joins] of [['2d', 30, true], ['3d', 30, false], ['3d', 0, true]]) {
+        const graph = new Graph();
+        graph.addNode([0, 0, 0]);
+        graph.addNode([20, 0, 0]);
+        graph.addNode([40, 0, depth]);
+        graph.nodes[2].addNote('silence');
+        graph.addContainer([0, 1]);
+        const stack = graph.containers[0];
+        graph.grab([40, 0, depth]);
+        graph.updateGrab([10, 0, depth]);
+        assert.deepEqual(stack.nodeIndices, [0, 1]);
+        assert.equal(graph.dropGrab([10, 0, depth], view, 'xy'), joins ? stack : undefined);
+        assert.deepEqual(stack.nodeIndices, joins ? [0, 1, 2] : [0, 1]);
+    }
 });
 
 test('grabbing empty space is harmless and deletion/loading clears the grabbed target', () => {

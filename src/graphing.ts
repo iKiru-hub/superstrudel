@@ -648,7 +648,10 @@ export class Graph {
         stack?: NonNullable<GraphJson['containers']>[number];
         origin: readonly number[];
     };
-    private grabbed: Node | undefined;
+    private grabbed?: {
+        offsets: Map<Node, THREE.Vector3>;
+        stack?: { container: Container; previousState: T.GraphElementState };
+    };
     public get isGrabbed(): boolean { return this.grabbed !== undefined; }
     public get isSelected() { return this.state.selected.length>0; }
     public get isPairSelected() { return this.state.selected.length === 2; }
@@ -926,6 +929,7 @@ export class Graph {
     public removeStackMember(stackId: string, index: number): boolean {
         const stack = this.containers.find(container => container.id === stackId);
         if (!stack?.nodeIndices.includes(index)) return false;
+        if (this.grabbed?.stack?.container === stack) this.grab(null);
         stack.nodeIndices = stack.nodeIndices.filter(member => member !== index);
         if (!stack.nodeIndices.length) this.removeContainer(stackId);
         return true;
@@ -940,6 +944,7 @@ export class Graph {
     public removeContainer(id: string) {
         const index = this.containers.findIndex(container => container.id === id);
         if (index < 0) return;
+        if (this.grabbed?.stack?.container === this.containers[index]) this.grab(null);
         this.containers.splice(index, 1)[0].dispose();
         this.containers.forEach((container, i) => { container.index = i; });
         this.removeSequenceEndpoints(id);
@@ -1092,7 +1097,7 @@ export class Graph {
         const index = result.index;
         const node = this.nodes[index];
         const body = node.activeBody;
-        if (this.grabbed === node) this.grabbed = undefined;
+        if (this.grabbed?.offsets.has(node)) this.grab(null);
         this.edges = this.edges.filter(edge => {
             if (edge.head.index === index || edge.tail.index === index) {
                 edge.dispose();
@@ -1173,37 +1178,67 @@ export class Graph {
         return container ? { kind: 'container', index: container.index } : undefined;
     }
 
-    /** Toggle the node at the cursor; containers are defined only by their members. */
-    public grab(location: number[] | null): void {
+    /** Toggle a grab. A stack moves as a group, relative to the point where it was grabbed. */
+    public grab(location: number[] | null, stack?: Container): void {
         if (this.grabbed) {
             this.updateGrab(location);
+            const activeStack = this.grabbed.stack;
+            if (activeStack?.container.state === 'grabbed') activeStack.container.pushState(activeStack.previousState);
             this.grabbed = undefined;
+            this.refreshNodeStates();
+            return;
+        }
+        if (stack) {
+            if (!location || !this.containers.includes(stack) || !stack.nodeIndices.length) return;
+            const cursor = new THREE.Vector3(...location);
+            const offsets = new Map(stack.nodeIndices.map(index => {
+                const node = this.nodes[index];
+                return [node, node.body.position.clone().sub(cursor)] as const;
+            }));
+            this.grabbed = { offsets, stack: { container: stack, previousState: stack.state } };
+            stack.pushState('grabbed');
             this.refreshNodeStates();
             return;
         }
         const result = this.checkPosition(location);
         if (result?.kind !== 'node') return;
-        this.grabbed = this.nodes[result.index];
-        this.grabbed.pushState('grabbed');
+        const node = this.nodes[result.index];
+        this.grabbed = { offsets: new Map([[node, new THREE.Vector3()]]) };
+        node.pushState('grabbed');
+    }
+
+    /** Place the grab and attach an eligible part whose center lands inside a stack. */
+    public dropGrab(location: number[] | null, view: '2d' | '3d', plane: WorkPlane): Container | undefined {
+        if (!this.grabbed) return;
+        const node = this.grabbed && !this.grabbed.stack ? this.grabbed.offsets.keys().next().value : undefined;
+        this.grab(location);
+        if (!node || !node.notes.length || !location || !this.canStack(node.index) ||
+            !node.location.every((value, axis) => value === location[axis])) return;
+        const normal = view === '3d' ? -1 : { xy: 2, xz: 1, yz: 0 }[plane];
+        const stack = this.containers.find(({ body, bounds }) => body.visible && !bounds.isEmpty() &&
+            location.every((value, axis) => axis === normal ||
+                (value >= bounds.min.getComponent(axis) && value <= bounds.max.getComponent(axis))));
+        if (!stack) return;
+        stack.nodeIndices.push(node.index);
+        return stack;
     }
 
     /** Keep data positions and every representation in sync with the cursor. */
     public updateGrab(location: number[] | null): void {
-        const node = this.grabbed;
-        if (!node || !location || location.length !== 3 || !location.every(Number.isFinite)) return;
-        if (!this.nodes.includes(node)) {
-            this.grabbed = undefined;
-            return;
-        }
-        // Reject the whole move, not just the cards, so every representation agrees.
-        const position = new THREE.Vector3(...location);
-        if (this.nodes.some(other => other !== node &&
-            other.body.position.distanceTo(position) < MIN_DISTANCE)) return;
-        node.body.position.copy(position);
-        node.location = [...location];
-        for (const card of [...node.notes, ...node.faces, ...node.media]) {
-            card.body.position.copy(position);
-            card.location = [...location];
+        const offsets = this.grabbed?.offsets;
+        if (!offsets || !location || location.length !== 3 || !location.every(Number.isFinite)) return;
+        const cursor = new THREE.Vector3(...location);
+        const destinations = Array.from(offsets, ([node, offset]) => ({ node, position: cursor.clone().add(offset) }));
+        const obstacles = this.nodes.filter(node => !offsets.has(node));
+        if (destinations.some(({ position }) => obstacles.some(other =>
+            other.body.position.distanceTo(position) < MIN_DISTANCE))) return;
+        for (const { node, position } of destinations) {
+            node.body.position.copy(position);
+            node.location = position.toArray();
+            for (const card of [...node.notes, ...node.faces, ...node.media]) {
+                card.body.position.copy(position);
+                card.location = position.toArray();
+            }
         }
         // Edges and member-derived container bounds update in the render loop.
     }
@@ -1211,7 +1246,7 @@ export class Graph {
     private refreshNodeStates() {
         const selected = new Set(this.state.selected);
         for (const node of this.nodes) {
-            node.pushState(node === this.grabbed ? 'grabbed' : selected.has(node.index) ? 'selected'
+            node.pushState(this.grabbed?.offsets.has(node) ? 'grabbed' : selected.has(node.index) ? 'selected'
                 : node.index === this.hoveredIndex ? 'hovered' : 'base');
         }
     }

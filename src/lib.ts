@@ -1100,7 +1100,17 @@ export class Environment {
                 } else if (code.arg2 === 'redo') {
                     this.redo();
                 } else if (code.arg2 === 'grab') {
-                    if (this.graph.isGrabbed || !this.grabVisual(camera, mouseMode)) this.graph.grab(this.ux.mousePosition);
+                    if (this.graph.isGrabbed) {
+                        const stack = this.graph.dropGrab(this.ux.mousePosition, this.view, this.ux.grid.workplane);
+                        if (stack) this.onSequenceLinkMessage?.(`Added part to ${stack.name}.`);
+                    }
+                    else if (!this.grabVisual(camera, mouseMode)) {
+                        const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+                        const card = this.partAtArrangementCursor(camera, pointer);
+                        const stack = card ? undefined : this.stackAtCursor(camera, pointer);
+                        this.graph.grab(this.ux.mousePosition, stack);
+                        if (stack && this.graph.isGrabbed && mouseMode) this.ux.setMouse();
+                    }
                 } else if (code.arg2 === 'save') {
                     this.onSaveProject?.();
                 } else if (code.arg2 === 'load') {
