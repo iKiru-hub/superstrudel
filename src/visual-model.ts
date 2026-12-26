@@ -1,4 +1,4 @@
-export const visualShapes = { orbit: 'Orbit waveform', spectrum: 'Spectrum waterfall' } as const;
+export const visualShapes = { orbit: 'Orbit waveform', spectrum: 'Spectrum waterfall', form: 'Form' } as const;
 export type VisualShape = keyof typeof visualShapes;
 export type VisualObjectData = {
     id: string;
@@ -44,4 +44,28 @@ export function spectrumHeight(power: number) {
     if (power <= 0) return 0;
     const db = 10 * Math.log10(power);
     return Math.max(0, Math.min(1, (db - spectrumScale.minDb) / (spectrumScale.maxDb - spectrumScale.minDb)));
+}
+
+export const formWindowMs = 4000;
+const formIntervalMs = 40;
+export const formPointCount = formWindowMs / formIntervalMs + 1;
+
+/** Retain the loudest RMS reading in each time slot, including brief transients. */
+export class FormHistory {
+    private readonly levels = new Float32Array(formPointCount);
+    private readonly ticks = new Float64Array(formPointCount).fill(-Infinity);
+
+    record(time: number, power: number) {
+        const tick = Math.floor(time / formIntervalMs);
+        const index = tick % formPointCount;
+        const level = spectrumHeight(power);
+        this.levels[index] = this.ticks[index] === tick ? Math.max(this.levels[index], level) : level;
+        this.ticks[index] = tick;
+    }
+
+    levelAt(time: number, point: number) {
+        const tick = Math.floor(time / formIntervalMs) - (formPointCount - 1 - point);
+        const index = (tick % formPointCount + formPointCount) % formPointCount;
+        return this.ticks[index] === tick ? this.levels[index] : 0;
+    }
 }

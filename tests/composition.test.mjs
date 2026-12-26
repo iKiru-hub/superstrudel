@@ -172,6 +172,7 @@ test('visual objects and input code save with the composition without changing p
         id: 'orbit', name: 'Orbit', shape: 'orbit', position: [10, 4, -2],
         size: 60, response: 1.4, pulse: .4, color: '#818aff',
     }];
+    original.graph.visualObjects.push({ ...original.graph.visualObjects[0], id: 'form', name: 'Form', shape: 'form' });
     const style = visualLinkStyle(JSON.parse('{"color":"#3bbcab","intensity":2,"pulse":0.5}'));
     original.graph.visualLinks = [{ id: 'send', kind: 'part', source: 'bass', target: 'orbit', ...style }];
     assert.equal(buildComposition(original, true).source, source);
@@ -191,6 +192,21 @@ test('spectrum reads power on a fixed decibel scale', async () => {
     assert.equal(spectrumHeight(10 ** -3), 2 / 3);
     assert.equal(spectrumHeight(1), 1);
     assert.equal(spectrumHeight(2), 1);
+});
+
+test('Form tracks levels on a fixed time window and expires old readings', async () => {
+    const { FormHistory, formPointCount, formWindowMs } = await import('../src/visual-model.ts');
+    const history = new FormHistory();
+    const newest = formPointCount - 1;
+    history.record(0, 0.001);
+    history.record(20, 0);
+    assert.ok(Math.abs(history.levelAt(20, newest) - 2 / 3) < 1e-6);
+    assert.equal(history.levelAt(formWindowMs, newest), 0);
+    assert.ok(history.levelAt(formWindowMs, 0) > 0);
+    history.record(formWindowMs + 40, 1);
+    assert.equal(history.levelAt(formWindowMs + 40, 0), 0);
+    assert.equal(history.levelAt(formWindowMs + 40, newest), 1);
+    assert.equal(history.levelAt(formWindowMs * 3, newest), 0);
 });
 
 test('piano roll directives select the card and dock without changing code offsets', () => {
@@ -243,13 +259,16 @@ test('function nodes share scope with parts and round-trip even with an invalid 
     assert.deepEqual(parseProject(serialize(original)), original);
 });
 
-test('function edges track direct instrument references as code changes', async () => {
+test('function edges track direct instrument and function references as code changes', async () => {
     const { functionDependencies } = await import('../src/function-nodes.ts');
     const helper = { id: 'fx', kind: 'function', notes: [{ content: 'const effect1 = x => x' }] };
     const caller = { id: 'part', notes: [{ content: 'effect1(effect1(input))' }] };
-    const anotherHelper = { id: 'nested', kind: 'function', notes: [{ content: 'const nested = x => effect1(x)' }] };
+    const anotherHelper = { id: 'nested', kind: 'function', notes: [{ content: 'const nested = x => nested(effect1(x))' }] };
     const decoy = { id: 'decoy', notes: [{ content: '(effect1 => effect1(input))(other).effect1("effect1") /* effect1 */' }] };
     const nodes = [caller, decoy, helper, anotherHelper];
+    assert.deepEqual(functionDependencies(nodes), [{ from: 'fx', to: 'part' }, { from: 'fx', to: 'nested' }]);
+
+    anotherHelper.notes[0].content = 'const nested = effect1 => effect1(input)';
     assert.deepEqual(functionDependencies(nodes), [{ from: 'fx', to: 'part' }]);
 
     helper.notes[0].content = 'const renamed = x => x';

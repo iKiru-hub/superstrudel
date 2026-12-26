@@ -1348,6 +1348,40 @@ test('yank uses cursor hit instead of selection and preserves clipboard on empty
     assert.deepEqual(graph.state.selected, [1]);
 });
 
+test('pasting a yanked stack clones its parts and settings as one edit', async () => {
+    const { GraphHistory } = await import('../src/history.ts');
+    const graph = new Graph();
+    graph.addNode([0, 0, 0], 'First');
+    graph.addNode([20, 0, 0], 'Second');
+    graph.addNode([60, 0, 0], 'Obstacle');
+    graph.nodes[0].addNote('silence');
+    graph.addContainer([0, 1], 'Rhythm', 2);
+    const stack = graph.containers[0];
+    stack.muted = true;
+    stack.cycles = 3;
+    const history = new GraphHistory(graph);
+    assert.ok(graph.yankNode(stack.location));
+    const anchor = [...stack.location];
+    assert.equal(graph.pasteNode([anchor[0] + 40, anchor[1], anchor[2]]), undefined);
+    assert.equal(graph.nodes.length, 3);
+
+    const body = graph.pasteNode([anchor[0] + 100, anchor[1], anchor[2]]);
+    const pasted = graph.containers[1];
+    assert.equal(body, pasted.body);
+    assert.notEqual(pasted.id, stack.id);
+    assert.deepEqual([pasted.name, pasted.muted, pasted.cycles, pasted.tightness], ['Rhythm', true, 3, 2]);
+    assert.deepEqual(pasted.nodeIndices, [3, 4]);
+    assert.deepEqual(graph.nodes.slice(3).map(node => node.location), [[100, 0, 0], [120, 0, 0]]);
+    assert.equal(graph.nodes[3].notes[0].content, 'silence');
+    assert.notEqual(graph.nodes[3].id, graph.nodes[0].id);
+    assert.ok(history.record());
+    assert.ok(history.undo());
+    assert.equal(graph.containers.length, 1);
+    assert.equal(graph.nodes.length, 3);
+    assert.ok(history.redo());
+    assert.deepEqual(graph.containers[1].nodeIndices, [3, 4]);
+});
+
 test('yy and pp are available without visual selection', async () => {
     const { UxController } = await import('../src/uxlib.ts');
     for (const [keys, expected] of [['yy', 'yank-node'], ['pp', 'paste-node']]) {
@@ -1433,11 +1467,15 @@ test('v then m selects and mutes, preserving diagonal movement in base mode', as
     });
     pending = [{ key: 'v' }, { key: 'm' }];
     assert.deepEqual(ux.codify(), { on: true, arg1: 'ux', arg2: 'visual-mute' });
+    pending = [{ key: 'm', repeat: true }];
+    assert.equal(ux.codify().on, false);
     pending = [{ key: 'm' }];
     assert.deepEqual(ux.codify(), { on: true, arg1: 'move2d', arg2: 'downright' });
     ux.setUxState('node-visual');
     assert.deepEqual(ux.codify(), { on: true, arg1: 'visual', arg2: 'mute' });
     pending = [{ key: 'm', repeat: true }];
+    assert.equal(ux.codify().on, false);
+    ux.setUxState('base');
     assert.equal(ux.codify().on, false);
 });
 
@@ -1574,6 +1612,31 @@ test('detaching members keeps their cards, removes an empty stack, and preserves
     assert.equal(history.undo(), true);
     assert.deepEqual(graph.containers[0].nodeIndices, [drums.index]);
     assert.equal(graph.sequenceEdges.length, 2);
+});
+
+test('canvas visual link changes clear selection and return to Normal mode', async () => {
+    const { Environment } = await import('../src/lib.ts');
+    const graph = new Graph();
+    graph.addNode([0, 0, 0]);
+    graph.nodes[0].addNote('silence');
+    const visual = graph.addVisual([60, 0, 0], '#818aff');
+    const ux = { state: 'base', setUxState(state) { this.state = state; } };
+    const environment = Object.assign(Object.create(Environment.prototype), {
+        graph, ux, selectedVisualStacks: new Set(),
+    });
+
+    for (const remove of [false, true]) {
+        graph.selectNode(0);
+        graph.setUxState('node-visual');
+        ux.setUxState('visual-object');
+        environment.selectedVisual = visual.id;
+        environment.changeSelectedVisualLinks(remove);
+        assert.equal(graph.visualLinks.length, remove ? 0 : 1);
+        assert.deepEqual(graph.state.selected, []);
+        assert.equal(environment.selectedVisual, undefined);
+        assert.equal(graph.uxstate, 'base');
+        assert.equal(ux.state, 'base');
+    }
 });
 
 test('visual links follow graph deletion and undo for parts, stacks, and visual objects', async () => {

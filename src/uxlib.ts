@@ -715,6 +715,7 @@ export class UxController {
 
     public readonly grid = new GridHelper();
     private queuedKeys: Keystroke[] = [];
+    private muteKeyConsumed = false;
     public gridscale: GridScale = 'fit';
 
     constructor(scene: THREE.Scene, canvas: HTMLCanvasElement) {
@@ -833,6 +834,11 @@ export class UxController {
         this.queuedKeys = [];
         const hist = this.keyboard.getHistory();
         const stroke = strokes.at(-1);
+        // A held mute key must not turn into diagonal movement on returning to Normal mode.
+        if (stroke?.key === 'm') {
+            if (stroke.repeat && this.muteKeyConsumed) return { on: false, arg1: '', arg2: '' };
+            if (!stroke.repeat) this.muteKeyConsumed = false;
+        }
         // if (hist.length > 2) {
         //     console.log('last two: ' + hist[hist.length-2].key +
         //                 hist[hist.length-1].key);
@@ -918,6 +924,7 @@ export class UxController {
         if (this.uxstate === 'base' && previous?.key === 'v' && (stroke?.key === 'm' || stroke?.key === 's') &&
             plain(previous) && plain(stroke)) {
             this.keyboard.addMarker();
+            this.muteKeyConsumed = stroke.key === 'm';
             return { on: true, arg1: 'ux', arg2: stroke.key === 'm' ? 'visual-mute' : 'visual-solo' };
         }
 
@@ -926,7 +933,8 @@ export class UxController {
            hist.length > 0) {
             const lastkey = hist[hist.length-1].key;
             const last2keys = (hist.at(-2)?.key ?? '')+lastkey;
-            if (lastkey !== 'v' && ((lastkey !== 'a' && lastkey !== 'e') || UXKEYS[last2keys] || VISUALKEYS[last2keys])) {
+            if (!['v', 'y', 'p'].includes(lastkey) &&
+                ((lastkey !== 'a' && lastkey !== 'e') || UXKEYS[last2keys] || VISUALKEYS[last2keys])) {
                 this.mode = 'keyboard';
             }
 
@@ -936,6 +944,9 @@ export class UxController {
                         arg2: TOGGLEKEYS[last2keys] };
             } else if (last2keys.length === 2 && UXKEYS[last2keys]) {  // composite ux command
                 this.keyboard.addMarker();
+                if ((last2keys === 'yy' || last2keys === 'pp') && (stroke.repeat || prefix?.repeat)) {
+                    return { on: false, arg1: '', arg2: '' };
+                }
                 return { on: true, arg1: 'ux', arg2: UXKEYS[last2keys] };
             } else if (UXKEYS[lastkey] && !(lastkey === 'c' &&
                 (this.uxstate === 'node-visual' || this.uxstate === 'graph-visual'))) {
@@ -953,6 +964,7 @@ export class UxController {
                     return { on: true, arg1: 'visual', arg2: VISUALKEYS[last2keys] };
                 } else if ((lastkey === 'm' || lastkey === 's') && this.uxstate === 'node-visual') {
                     this.keyboard.addMarker();
+                    if (!stroke.repeat) this.muteKeyConsumed = lastkey === 'm';
                     return { on: !stroke.repeat, arg1: 'visual', arg2: lastkey === 'm' ? 'mute' : 'solo' };
                 } else if (VISUALKEYS[lastkey]) {
                     this.keyboard.addMarker();

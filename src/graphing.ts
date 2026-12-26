@@ -643,7 +643,11 @@ export class Graph {
     public uxstate: T.Uxstate = 'base';
     public state: T.GraphState = { selected: [], };
     private hoveredIndex: number | undefined;
-    private clipboard: GraphJson['nodes'][number] | undefined;
+    private clipboard?: {
+        nodes: GraphJson['nodes'];
+        stack?: NonNullable<GraphJson['containers']>[number];
+        origin: readonly number[];
+    };
     private grabbed: Node | undefined;
     public get isGrabbed(): boolean { return this.grabbed !== undefined; }
     public get isSelected() { return this.state.selected.length>0; }
@@ -656,24 +660,62 @@ export class Graph {
 
     public yankNode(location: number[] | null): boolean {
         const result = this.checkPosition(location);
-        if (result?.kind !== 'node') return false;
-        this.clipboard = JSON.parse(this.toJson()).nodes[result.index];
+        if (!result) return false;
+        return this.yank(result.kind === 'node' ? this.nodes[result.index] : this.containers[result.index]);
+    }
+
+    public yank(target: Node | Container): boolean {
+        const data = this.snapshot();
+        if (target instanceof Container) {
+            const stack = data.containers?.[target.index];
+            if (!stack?.nodes.length) return false;
+            this.clipboard = {
+                stack,
+                nodes: target.nodeIndices.map(index => data.nodes[index]),
+                origin: [...target.location],
+            };
+        } else {
+            const node = data.nodes[target.index];
+            this.clipboard = { nodes: [node], origin: node.position };
+        }
         return true;
     }
 
     public pasteNode(location: number[] | null): THREE.Mesh | undefined {
         if (!this.clipboard || !location || location.length !== 3 || !location.every(Number.isFinite)) return;
         if (this.checkPosition(location)?.kind === 'node') return;
-        const saved = structuredClone(this.clipboard);
-        saved.id = THREE.MathUtils.generateUUID();
-        saved.position = [...location] as [number, number, number];
-        saved.display.edgeOrder = [];
+        const { nodes, stack, origin } = structuredClone(this.clipboard);
+        const ids = new Map<string, string>();
+        for (const node of nodes) {
+            node.position = [
+                location[0] + (node.position[0] - origin[0]),
+                location[1] + (node.position[1] - origin[1]),
+                location[2] + (node.position[2] - origin[2]),
+            ];
+            if (this.checkPosition(node.position)?.kind === 'node') return;
+            const id = THREE.MathUtils.generateUUID();
+            ids.set(node.id, id);
+            node.id = id;
+            node.display.edgeOrder = [];
+        }
+        if (stack) {
+            stack.id = THREE.MathUtils.generateUUID();
+            stack.nodes = stack.nodes.map(id => ids.get(id)!);
+        }
         const copy = new Graph();
-        copy.load({ format: 'threets', version: 1, nodes: [saved], edges: [], selected: [] });
-        const node = copy.nodes[0];
-        node.index = this.nodes.length;
-        this.nodes.push(node);
-        return node.activeBody;
+        copy.load({ format: 'threets', version: 1, nodes, edges: [], containers: stack ? [stack] : [], selected: [] });
+        const first = this.nodes.length;
+        for (const node of copy.nodes) {
+            node.index = this.nodes.length;
+            this.nodes.push(node);
+        }
+        const container = copy.containers[0];
+        if (!container) return copy.nodes[0].activeBody;
+        container.index = this.containers.length;
+        container.nodeIndices = container.nodeIndices.map(index => index + first);
+        this.containers.push(container);
+        for (const node of copy.nodes) this.scene?.add(node.activeBody);
+        return container.body;
     }
 
     /** Return UTF-8-ready JSON text. Cameras/grid belong to Environment. */

@@ -37,9 +37,10 @@ export class ConnectionOverlay {
             cycles, muted, visible: depth >= -1 && depth <= 1 };
     }
 
-    public draw(graph: Graph, camera: Camera, active?: ReadonlySet<string>, pending?: string) {
+    public draw(graph: Graph, camera: Camera, active?: ReadonlySet<string>, pending?: string,
+                yank?: { id: string; opacity: number }) {
         const dependencies = functionDependencies(graph.nodes);
-        this.canvas.hidden = !dependencies.length && !graph.sequenceEdges.length && !active?.size && !pending;
+        this.canvas.hidden = !dependencies.length && !graph.sequenceEdges.length && !active?.size && !pending && !yank;
         if (this.canvas.hidden) return;
         const width = this.canvas.clientWidth;
         const height = this.canvas.clientHeight;
@@ -58,6 +59,7 @@ export class ConnectionOverlay {
         for (const id of active ?? []) sequenceIds.add(id);
         if (pending) sequenceIds.add(pending);
         const endpoints = new Set(sequenceIds);
+        if (yank) endpoints.add(yank.id);
         for (const { from, to } of dependencies) {
             endpoints.add(from);
             endpoints.add(to);
@@ -82,6 +84,19 @@ export class ConnectionOverlay {
             const source = steps.get(from);
             const target = steps.get(to);
             if (source?.visible && target?.visible) this.arrow(source, target, 'sequence');
+        }
+
+        const copied = yank && steps.get(yank.id);
+        if (yank && copied?.visible) {
+            const { center, half } = copied;
+            ctx.save();
+            ctx.globalAlpha = yank.opacity;
+            ctx.strokeStyle = palette.keyword;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(center.x - half.x - 6, center.y - half.y - 6, half.x * 2 + 12, half.y * 2 + 12, 8);
+            ctx.stroke();
+            ctx.restore();
         }
 
         ctx.font = '11px ui-monospace, monospace';

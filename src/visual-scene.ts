@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Graph } from './graphing.js';
 import { palette } from './themes.js';
-import { linkWeight, spectrumHeight, spectrumScale } from './visual-model.js';
+import { FormHistory, formPointCount, formWindowMs, linkWeight, spectrumHeight, spectrumScale } from './visual-model.js';
 import type { VisualObjectData, VisualLinkData, VisualSource } from './visual-model.js';
 
 export type VisualClock = {
@@ -45,12 +45,9 @@ function readAudio(analyser: AnalyserNode, signal: Signal, wave: Float32Array<Ar
     analyser.getFloatTimeDomainData(wave);
     analyser.getFloatFrequencyData(fft);
     let sum = 0;
-    for (let i = 0; i < samples; i++) {
-        const sample = wave[Math.floor(i * waveLength / samples)];
-        signal.wave[i] = sample;
-        sum += sample * sample;
-    }
-    signal.energy = Math.sqrt(sum / samples);
+    for (let i = 0; i < waveLength; i++) sum += wave[i] ** 2;
+    for (let i = 0; i < samples; i++) signal.wave[i] = wave[Math.floor(i * waveLength / samples)];
+    signal.energy = Math.sqrt(sum / waveLength);
     const binWidth = analyser.context.sampleRate / analyser.fftSize;
     for (let i = 0; i < bands; i++) {
         const ratio = spectrumScale.maxHz / spectrumScale.minHz;
@@ -174,10 +171,65 @@ function axisText(text: string) {
 
 const terrainTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.29, .22, 0));
 
+class FormPlot {
+    readonly body = new THREE.Group();
+    private readonly history = new FormHistory();
+    private readonly line = trace(formPointCount);
+    private readonly grid = new THREE.LineSegments(new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ transparent: true, depthWrite: false, opacity: .7 }));
+    private readonly labels: THREE.Sprite[] = [];
+
+    constructor() {
+        const vertices: number[] = [];
+        for (const [i, title] of [`−${formWindowMs / 1000} s`, `−${formWindowMs / 2000} s`, 'Now'].entries()) {
+            const x = (i / 2 - .5) * spectrumWidth;
+            vertices.push(x, spectrumFloor, 0, x, spectrumFloor + spectrumRange, 0);
+            const label = axisText(title);
+            label.position.set(x, spectrumFloor - .048, 0);
+            this.labels.push(label);
+        }
+        for (const [i, title] of ['−90', '−45', '0 dBFS'].entries()) {
+            const y = spectrumFloor + i / 2 * spectrumRange;
+            vertices.push(-spectrumWidth / 2, y, 0, spectrumWidth / 2, y, 0);
+            const label = axisText(title);
+            label.position.set(-spectrumWidth / 2 - .09, y, 0);
+            this.labels.push(label);
+        }
+        this.grid.geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+        this.line.renderOrder = 3;
+        this.body.add(this.grid, this.line, ...this.labels);
+    }
+
+    draw(time: number, power: number, color: THREE.Color) {
+        this.history.record(time, power);
+        const points = this.line.geometry.getAttribute('position');
+        for (let i = 0; i < formPointCount; i++) {
+            const x = (i / (formPointCount - 1) - .5) * spectrumWidth;
+            points.setXYZ(i, x, spectrumFloor + this.history.levelAt(time, i) * spectrumRange, .01);
+        }
+        points.needsUpdate = true;
+        this.line.material.color.copy(color);
+        this.grid.material.color.set(palette.muted);
+        for (const label of this.labels) label.material.color.set(palette.muted);
+    }
+
+    dispose() {
+        for (const item of [this.line, this.grid]) {
+            item.geometry.dispose();
+            item.material.dispose();
+        }
+        for (const label of this.labels) {
+            label.material.map?.dispose();
+            label.material.dispose();
+        }
+    }
+}
+
 /** World-space geometry and audio history for one visual-only object. */
 export class VisualObject {
     readonly body = new THREE.Group();
     private readonly shape = new THREE.Group();
+    private form?: FormPlot;
     private readonly ribbon = orbitRibbon();
     private readonly ticks = orbitTicks();
     private readonly core = new THREE.Mesh(new THREE.IcosahedronGeometry(.049, 1),
@@ -245,7 +297,7 @@ export class VisualObject {
          camera: THREE.Camera, view: '2d' | '3d', time: number, clock: VisualClock, marked: boolean) {
         this.body.position.fromArray(data.position);
         this.body.scale.setScalar(data.size);
-        if (view === '2d') this.targetRotation.copy(camera.quaternion);
+        if (view === '2d' || data.shape === 'form') this.targetRotation.copy(camera.quaternion);
         else if (data.shape === 'spectrum') this.targetRotation.copy(terrainTilt);
         else this.targetRotation.identity();
         this.shape.quaternion.slerp(this.targetRotation, .16);
@@ -260,6 +312,7 @@ export class VisualObject {
         const cycle = Math.max(0, clock.cycle);
         let channels = 0;
         let energy = 0;
+        let power = 0;
         for (const { link, parts } of inputs) {
             const gain = linkWeight(link, cycle);
             const linkColor = new THREE.Color(link.color);
@@ -269,6 +322,7 @@ export class VisualObject {
                 channels++;
                 const level = signal.energy * gain;
                 energy += level;
+                power += level * level;
                 this.tint.r += linkColor.r * level;
                 this.tint.g += linkColor.g * level;
                 this.tint.b += linkColor.b * level;
@@ -299,6 +353,18 @@ export class VisualObject {
         this.spectrumFront.visible = data.shape === 'spectrum';
         this.axis.visible = data.shape === 'spectrum';
         this.bars.visible = data.shape === 'spectrum';
+        if (this.form) this.form.body.visible = data.shape === 'form';
+
+        if (data.shape === 'form') {
+            this.waterfall.mesh.visible = this.waterfall.grid.visible = false;
+            if (!this.form) {
+                this.form = new FormPlot();
+                this.shape.add(this.form.body);
+            }
+            this.label.position.y = -.55;
+            this.form.draw(time, power * (data.response * pulse) ** 2, this.color);
+            return;
+        }
 
         if (data.shape === 'orbit') {
             this.waterfall.mesh.visible = this.waterfall.grid.visible = false;
@@ -448,6 +514,7 @@ export class VisualObject {
 
     dispose() {
         this.body.removeFromParent();
+        this.form?.dispose();
         for (const line of [...this.rings, this.spectrumFront, this.waterfall.mesh, this.waterfall.grid, this.halo, this.bars, this.ribbon, this.ticks, this.core, this.grid]) {
             line.geometry.dispose();
             line.material.dispose();

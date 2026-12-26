@@ -66,14 +66,15 @@
         </dl></section>
         <section><h3>Parts</h3><dl>
           <dt><kbd>a f</kbd></dt><dd>Add a function node from the canvas in Normal mode. Use <kbd>v</kbd>, then <kbd>i</kbd> to edit it. Renaming its declaration updates its callers.</dd>
-          <dt><kbd>ƒ → part</kbd></dt><dd>A solid arrow connects a function to each instrument part that uses it. Edit the part’s code to change the connection.</dd>
+          <dt><kbd>ƒ → part</kbd> <kbd>ƒ → ƒ</kbd></dt><dd>A solid arrow points from a function to each instrument or function that uses it. Edit the caller’s code to change the connection.</dd>
           <dt><kbd>a a</kbd> <kbd>v</kbd></dt><dd>Add at the cursor or select a card.</dd>
-          <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, then toggle mute.</dd>
-          <dt><kbd>v</kbd> <kbd>s</kbd></dt><dd>Select a card, then toggle solo.</dd>
+          <dt><kbd>v</kbd> <kbd>m</kbd></dt><dd>Select a card, toggle mute, and return to Normal mode.</dd>
+          <dt><kbd>v</kbd> <kbd>s</kbd></dt><dd>Select a card, toggle solo, and return to Normal mode.</dd>
           <dt><kbd>i</kbd> <kbd>q</kbd></dt><dd>Edit the selected card or clear selection.</dd>
           <dt><kbd>._spectrum()</kbd></dt><dd>Show a visual on a card. Omit <kbd>_</kbd> for the bottom panel.</dd>
           <dt><kbd>._pianoroll()</kbd></dt><dd>Show labeled note and drum lanes on a card. Use <kbd>.pianoroll()</kbd> for labeled lanes in the bottom panel.</dd>
-          <dt><kbd>y y</kbd> <kbd>p p</kbd> <kbd>d d</kbd></dt><dd>Copy, paste, or delete at the cursor.</dd>
+          <dt><kbd>y y</kbd> <kbd>p p</kbd></dt><dd>Copy or paste at the cursor. The copied object briefly lights up. Point inside a stack away from its cards to copy the stack and its parts.</dd>
+          <dt><kbd>d d</kbd></dt><dd>Delete the selected object.</dd>
           <dt><kbd>Ctrl/⌘ Z</kbd></dt><dd>Undo. Hold Shift to redo.</dd>
         </dl></section>
         <section><h3>Arrangement</h3><dl>
@@ -89,8 +90,9 @@
         <section><h3>Visual objects</h3><dl>
           <dt><kbd>a v</kbd></dt><dd>Add a visual at the cursor. Open Visuals to manage objects and edit their inputs.</dd>
           <dt><kbd>Spectrum waterfall</kbd></dt><dd>In 3D, each spectrum joins the previous one. The surface height and colors show level, from cool blue at −90 dB to warm yellow at 0 dB.</dd>
-          <dt><kbd>v</kbd> <kbd>e e</kbd></dt><dd>Press <kbd>v</kbd> over each part or stack and one visual. Press <kbd>e e</kbd> to link the sources to the visual. Point inside a stack away from its cards to select the whole stack.</dd>
-          <dt><kbd>d e</kbd></dt><dd>Remove input links between the selected sources and visual. Press <kbd>v</kbd> again over a selected item to deselect it.</dd>
+          <dt><kbd>Form</kbd></dt><dd>Plot the volume of linked inputs over the last four seconds. The chart faces the camera in 3D.</dd>
+          <dt><kbd>v</kbd> <kbd>e e</kbd></dt><dd>Press <kbd>v</kbd> over each part or stack and one visual. Press <kbd>e e</kbd> to link them and return to Normal mode. Point inside a stack away from its cards to select the whole stack.</dd>
+          <dt><kbd>d e</kbd></dt><dd>Unlink the selected sources from the selected visual and return to Normal mode.</dd>
           <dt><kbd>]</kbd> <kbd>[</kbd></dt><dd>You can also press <kbd>]</kbd> over a source and again over a visual to link them. Use <kbd>[</kbd> the same way to unlink. <kbd>Esc</kbd> cancels.</dd>
           <dt><kbd>v</kbd> <kbd>d d</kbd></dt><dd>Select the visual at the cursor, then delete it and its input links. Press <kbd>q</kbd> to clear the selection.</dd>
           <dt><kbd>v</kbd> <kbd>i</kbd> <kbd>d d</kbd></dt><dd>Point at a visual input line and press <kbd>v</kbd> to select it. Press <kbd>i</kbd> to edit it or <kbd>d d</kbd> to delete just that link. Undo restores the link.</dd>
@@ -125,7 +127,7 @@
         <select id="visual-object" aria-label="Visual object"></select>
         <button id="add-visual" class="primary" type="button">+ Add visual</button>
       </div>
-      <p class="empty" id="visual-empty">Add an orbit waveform or spectrum waterfall, then link audio from your composition.</p>
+      <p class="empty" id="visual-empty">Add a visual, choose its form, then link audio from your composition.</p>
       <div id="visual-settings-fields" hidden>
         <div class="visual-param-grid">
           <label for="visual-name">Name <input id="visual-name" maxlength="80"></label>

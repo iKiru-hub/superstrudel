@@ -133,6 +133,7 @@ export class Environment {
     public readonly AddNodeWidget = new W.AddNodeWidget(360, 90);
     public readonly AddNoteWidget = new W.AddNoteWidget(360, 360);
     private readonly connectionOverlay = new ConnectionOverlay();
+    private yankFlash?: { id: string; until: number };
     public readonly AddContainerWidget = new W.AddContainerWidget(360, 90);
     public readonly AddFaceWidget = new W.AddFaceWidget(420, 440);
     public readonly AddMediaWidget = new W.AddMediaWidget(360, 90);
@@ -510,6 +511,10 @@ export class Environment {
             if (stack) return stack;
             if (node.kind !== 'function' && node.notes.length) return node;
         }
+        return this.stackAtCursor(camera, pointer);
+    }
+
+    private stackAtCursor(camera: THREE.Camera, pointer: { x: number; y: number } | null) {
         const stacks = this.graph.containers.filter(container => container.body.visible);
         if (!pointer) {
             if (!this.ux.mousePosition) return;
@@ -989,8 +994,15 @@ export class Environment {
         }
         if (changed) {
             const name = this.graph.visualObjects.find(visual => visual.id === target)?.name;
+            this.deselect();
             this.onSequenceLinkMessage?.(`${remove ? 'Removed' : 'Added'} ${changed} input ${changed === 1 ? 'link' : 'links'} ${remove ? 'from' : 'to'} ${name}.`);
         } else this.onSequenceLinkMessage?.(remove ? 'The selected sources have no links to this visual.' : 'The selected sources are already linked.');
+    }
+
+    private toggleCanvasMix(node: G.Node | undefined, key: 'muted' | 'solo') {
+        if (!node?.notes.length || node.kind === 'function' || !this.onTogglePartMix) return;
+        this.deselect();
+        this.onTogglePartMix(node, key);
     }
 
     public deselect() {
@@ -1075,7 +1087,9 @@ export class Environment {
                 } else if (code.arg2 === 'detach-stack-member') {
                     if (!this.graph.isGrabbed) this.detachStackMemberAtCursor(camera, mouseMode);
                 } else if (code.arg2 === 'yank-node') {
-                    this.graph.yankNode(this.ux.mousePosition);
+                    const pointer = mouseMode ? this.ux.mouse.get2DPosition() : null;
+                    const target = this.partAtArrangementCursor(camera, pointer) ?? this.stackAtCursor(camera, pointer);
+                    if (target && this.graph.yank(target)) this.yankFlash = { id: target.id, until: time + 650 };
                 } else if (code.arg2 === 'paste-node') {
                     const body = this.graph.pasteNode(this.ux.mousePosition);
                     if (body) { this.scene.add(body); this.deselect(); }
@@ -1108,10 +1122,7 @@ export class Environment {
                     this.selectAtCursor(camera, mouseMode);
                 } else if (code.arg2 === 'visual-mute' || code.arg2 === 'visual-solo') {
                     const node = this.partAtArrangementCursor(camera, mouseMode ? this.ux.mouse.get2DPosition() : null);
-                    if (node) {
-                        this.selectPart(node);
-                        this.onTogglePartMix?.(node, code.arg2 === 'visual-mute' ? 'muted' : 'solo');
-                    }
+                    this.toggleCanvasMix(node, code.arg2 === 'visual-mute' ? 'muted' : 'solo');
                 }
 
             } else if (code.arg1 === 'visual-object' && this.selectedVisualLink) {
@@ -1140,7 +1151,7 @@ export class Environment {
                     this.graph.uxstate === 'graph-visual')) { this.deselect(); }
                 else if (code.arg2 === 'mute' || code.arg2 === 'solo') {
                     const node = this.graph.nodes[this.graph.state.selected[0]];
-                    if (node) this.onTogglePartMix?.(node, code.arg2 === 'mute' ? 'muted' : 'solo');
+                    this.toggleCanvasMix(node, code.arg2 === 'mute' ? 'muted' : 'solo');
                 } else if (code.arg2 === 'cycle-edge' && this.graph.uxstate === 'node-visual') {
                     this.graph.cycleEdge(this.ux.mousePosition);
                 } else if (code.arg2 === 'delete-edge' && this.graph.uxstate === 'node-visual') {
@@ -1250,7 +1261,9 @@ export class Environment {
         if (visualClock) this.visualScene.update(this.scene, this.graph, renderCamera, this.view, time, visualClock,
             this.grabbedVisual?.id ?? this.visualFocus ?? this.selectedVisual, this.pendingVisualLink?.input, this.selectedVisualLink);
         this.renderer.render(this.scene, renderCamera);
-        this.connectionOverlay.draw(this.graph, renderCamera, activeSequenceSteps, this.sequenceStart);
+        if (this.yankFlash && time >= this.yankFlash.until) this.yankFlash = undefined;
+        const yank = this.yankFlash && { id: this.yankFlash.id, opacity: Math.min(1, (this.yankFlash.until - time) / 300) };
+        this.connectionOverlay.draw(this.graph, renderCamera, activeSequenceSteps, this.sequenceStart, yank);
     }
 
     public toggleHelper2d() { this.ux.toggleHelper2d(); }
